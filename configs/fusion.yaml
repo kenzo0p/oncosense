@@ -1,0 +1,11 @@
+# Stage 3: clinical + CT fusion
+extends: base.yaml
+run_name: fusion_baseline
+
+fusion:
+  strategy: late # late (combine stage outputs) | intermediate (concatenate embeddings)
+  join: inner # patients must exist in both modalities
+
+model:
+  type: logistic_regression
+  params: {}

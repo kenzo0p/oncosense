@@ -1,0 +1,14 @@
+# Stage 2: CT imaging model
+extends: base.yaml
+run_name: ct_baseline
+
+preprocess:
+  # Intensity window in Hounsfield units. Deliberately left null: set it from a
+  # published preprocessing protocol and cite that source in a comment here.
+  hu_window: [null, null]
+  target_spacing_mm: [1.0, 1.0, 1.0] # engineering choice (isotropic resample), tune freely
+  lung_mask: true # lungmask (Hofmanninger et al., Eur Radiol Exp 2020)
+
+model:
+  architecture: null # e.g. a MONAI 3D network; decided in Stage 2
+  params: {}

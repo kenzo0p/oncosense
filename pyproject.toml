@@ -1,0 +1,70 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "lungrisk"
+version = "0.1.0"
+description = "Advanced Predictive Modeling for Early Disease Prediction and Cancer Risk Assessment: lung cancer module"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+license = { text = "Proprietary (academic project)" }
+dependencies = [
+    # Core data / classical ML (Stage 1, 3)
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "scikit-learn>=1.4",
+    "xgboost>=2.0",
+    # Imaging / deep learning (Stage 2)
+    "torch>=2.2",
+    "monai>=1.3",
+    "SimpleITK>=2.3",
+    "lungmask>=0.2.18",
+    # Explainability (Stage 4)
+    "shap>=0.44",
+    # Evaluation plots and configs
+    "matplotlib>=3.8",
+    "pyyaml>=6.0",
+    # Serving
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "streamlit>=1.33",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.5",
+    "httpx2>=2.18", # used by fastapi/starlette TestClient (plain httpx is deprecated there)
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lungrisk"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "."]
+extend-exclude = ["data", "reports"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "B",   # flake8-bugbear
+    "UP",  # pyupgrade
+    "NPY", # numpy-specific (incl. legacy np.random seeding)
+    "SIM", # flake8-simplify
+    "RUF", # ruff-specific
+]
+
+[tool.ruff.lint.per-file-ignores]
+"notebooks/*" = ["E402"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+addopts = "-ra --strict-markers"
+filterwarnings = ["error::FutureWarning:lungrisk.*"]

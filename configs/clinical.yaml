@@ -1,0 +1,11 @@
+# Stage 1: clinical / tabular risk model
+extends: base.yaml
+run_name: clinical_baseline
+
+features:
+  numeric: [] # e.g. age, pack_years; fill once the dataset is chosen
+  categorical: [] # e.g. sex, smoking_status
+
+model:
+  type: logistic_regression # logistic_regression | xgboost
+  params: {}

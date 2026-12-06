@@ -1,0 +1,91 @@
+# Advanced Predictive Modeling for Early Disease Prediction and Cancer Risk Assessment
+
+BE project. This repository starts with the **lung cancer** module (`lungrisk`).
+
+> Research prototype for an academic project. Not a medical device; not for clinical use.
+
+## Pipeline
+
+| Stage | Package | What it does |
+|---|---|---|
+| 1 | `lungrisk.clinical` | Tabular risk model from clinical data (age, smoking history, ...) |
+| 2 | `lungrisk.ct` | CT pipeline: load (SimpleITK), lung mask (lungmask), preprocess, 3D model (MONAI/PyTorch) |
+| 3 | `lungrisk.fusion` | Combine clinical and CT information per patient |
+| 4 | `lungrisk.explain` | Explanations: SHAP for tabular models, saliency for CT |
+| - | `lungrisk.common` | Config, logging, metrics, seeds, patient-level splits, run tracking |
+
+## Layout
+
+```
+data/            raw/ and processed/ (gitignored: never committed)
+src/lungrisk/    the package (clinical, ct, fusion, explain, common)
+api/             FastAPI service
+app/             Streamlit demo
+configs/         YAML configs; stage configs `extends: base.yaml`
+notebooks/       exploration only
+tests/           pytest (synthetic data only)
+reports/         per-run outputs (runs/<timestamp>_<name>/) and figures/
+```
+
+## Setup
+
+Python 3.11 is required.
+
+With [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv venv --python 3.11 .venv
+uv pip install -e ".[dev]"
+```
+
+Or with pip:
+
+```bash
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -e ".[dev]"
+```
+
+On macOS, XGBoost needs OpenMP at runtime: `brew install libomp`.
+
+## Usage
+
+```bash
+make lint    # ruff
+make test    # pytest
+make check   # both
+make api     # FastAPI on http://127.0.0.1:8000/docs
+make app     # Streamlit demo
+```
+
+A training script follows this pattern:
+
+```python
+from lungrisk.common.config import load_config
+from lungrisk.common.splits import patient_train_test_split
+from lungrisk.common.tracking import start_run
+
+cfg = load_config("configs/clinical.yaml")
+with start_run(cfg) as run:  # seeds RNGs; saves config.yaml and env.json to reports/runs/...
+    train, test = patient_train_test_split(
+        df,
+        patient_col="patient_id",
+        label_col="label",
+        test_size=cfg["split"]["test_size"],
+        seed=cfg["seed"],
+    )
+    # ... fit on train ...
+    run.evaluate_binary("test", test["label"], p_test, groups=test["patient_id"])
+    # -> metrics.json (AUC + 95% bootstrap CI, Brier) and figures/calibration_test.png
+```
+
+## Data
+
+Put datasets under `data/raw/` and write derived files to `data/processed/`. Nothing in
+`data/` is committed. Record each dataset's source, version and licence/data-use terms
+here once chosen.
+
+## Project rules
+
+See [CLAUDE.md](CLAUDE.md): patient-level splits, AUC with 95% CI + Brier + calibration,
+fixed seeds with saved configs/metrics, no data or weights in git, cited medical
+constants, and tests for every data transform.
