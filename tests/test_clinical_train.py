@@ -7,6 +7,8 @@ import pandas as pd
 import pytest
 
 from lungrisk.clinical.train import main, train_clinical
+from lungrisk.common.cohort_split import load_split
+from lungrisk.common.predictions import check_against_split, load_predictions
 
 
 def test_end_to_end_writes_required_reports(clinical_df, clinical_cfg):
@@ -44,6 +46,28 @@ def test_saved_model_reloads_and_matches(clinical_df, clinical_cfg):
     X = clinical_df[["num_signal", "num_noise", "cat_a"]]
     proba = model.predict_proba(X)[:, 1]
     assert proba.shape == (len(clinical_df),)
+
+
+def test_predictions_file_for_stage3(clinical_df, clinical_cfg):
+    result = train_clinical(clinical_cfg, df=clinical_df)
+    assert str(result.predictions_path).startswith(clinical_cfg["paths"]["predictions_dir"])
+    assert result.predictions_path.name == f"{result.run_dir.name}_clinical.csv"
+    preds = load_predictions(result.predictions_path, patient_col="patient_id", label_col="label")
+    assert set(preds.loc[preds.split == "oof", "patient_id"]) == result.train_patients
+    assert set(preds.loc[preds.split == "test", "patient_id"]) == result.test_patients
+    split = load_split(clinical_cfg["split"]["file"], patient_col="patient_id")
+    check_against_split(preds, split, patient_col="patient_id")
+
+    # oof rows reproduce the cv_oof metrics; test rows come from the saved final model.
+    metrics = json.loads((result.run_dir / "metrics.json").read_text())
+    assert metrics["cv_oof"]["n"] == int((preds.split == "oof").sum())
+    test = preds[preds.split == "test"].set_index("patient_id")
+    X = clinical_df.set_index("patient_id").loc[test.index, ["num_signal", "num_noise", "cat_a"]]
+    np.testing.assert_allclose(
+        joblib.load(result.model_path).predict_proba(X)[:, 1], test["prob"], rtol=1e-6
+    )
+    artifacts = json.loads((result.run_dir / "artifacts.json").read_text())
+    assert artifacts["predictions_path"] == str(result.predictions_path)
 
 
 def test_same_seed_same_results(clinical_df, clinical_cfg):

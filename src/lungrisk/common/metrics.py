@@ -10,11 +10,16 @@ never accuracy alone. :func:`evaluate_binary` + :func:`plot_calibration` cover a
 Bootstrap: percentile method (Efron & Tibshirani, *An Introduction to the Bootstrap*,
 1993, ch. 13). When ``groups`` (patient IDs) is given, whole patients are resampled
 (cluster bootstrap), so multiple rows per patient do not make the CI too narrow.
+
+To compare two models on the same patients, :func:`bootstrap_auc_difference` gives a
+paired bootstrap CI for AUC(a) - AUC(b): both models are scored on the same resamples,
+so the correlation between their predictions is kept.
 """
 
 from __future__ import annotations
 
 import warnings
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -35,6 +40,24 @@ class BinaryMetrics:
     brier: float
     n: int
     n_positive: int
+    n_bootstrap: int
+    n_bootstrap_valid: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class AUCDifference:
+    """AUC(a) - AUC(b) on the same patients, with a paired bootstrap CI."""
+
+    delta: float
+    auc_a: float
+    auc_b: float
+    ci_low: float
+    ci_high: float
+    ci_level: float
+    n: int
     n_bootstrap: int
     n_bootstrap_valid: int
 
@@ -84,36 +107,86 @@ def bootstrap_auc_ci(
         contained both classes (the others are skipped because AUC is undefined).
     """
     y_true, y_prob = _validate_binary_inputs(y_true, y_prob)
+    aucs = [
+        roc_auc_score(y_true[idx], y_prob[idx])
+        for idx in _bootstrap_draws(y_true, seed, n_bootstrap, ci_level, groups)
+    ]
+    low, high = _percentile_ci(aucs, n_bootstrap, ci_level)
+    return low, high, len(aucs)
+
+
+def bootstrap_auc_difference(
+    y_true: ArrayLike,
+    prob_a: ArrayLike,
+    prob_b: ArrayLike,
+    *,
+    seed: int,
+    n_bootstrap: int = 2000,
+    ci_level: float = 0.95,
+    groups: ArrayLike | None = None,
+) -> AUCDifference:
+    """Paired percentile bootstrap CI for AUC(a) - AUC(b) on the same rows.
+
+    Both models are scored on every resample (same rows), so the CI accounts for their
+    predictions being correlated. A CI that excludes 0 means a difference at the chosen
+    level. ``groups`` (patient IDs) resamples whole patients, as in
+    :func:`bootstrap_auc_ci`; the same ``seed`` gives the same resamples.
+    """
+    y_true, prob_a = _validate_binary_inputs(y_true, prob_a)
+    _, prob_b = _validate_binary_inputs(y_true, prob_b)
+    deltas = [
+        roc_auc_score(y_true[idx], prob_a[idx]) - roc_auc_score(y_true[idx], prob_b[idx])
+        for idx in _bootstrap_draws(y_true, seed, n_bootstrap, ci_level, groups)
+    ]
+    low, high = _percentile_ci(deltas, n_bootstrap, ci_level)
+    auc_a, auc_b = float(roc_auc_score(y_true, prob_a)), float(roc_auc_score(y_true, prob_b))
+    return AUCDifference(
+        delta=auc_a - auc_b,
+        auc_a=auc_a,
+        auc_b=auc_b,
+        ci_low=low,
+        ci_high=high,
+        ci_level=ci_level,
+        n=len(y_true),
+        n_bootstrap=n_bootstrap,
+        n_bootstrap_valid=len(deltas),
+    )
+
+
+def _bootstrap_draws(
+    y_true: np.ndarray,
+    seed: int,
+    n_bootstrap: int,
+    ci_level: float,
+    groups: ArrayLike | None,
+) -> Iterator[np.ndarray]:
+    """Yield row indices of each resample that has both classes (AUC is undefined otherwise)."""
     if not 0 < ci_level < 1:
         raise ValueError("ci_level must be in (0, 1)")
     if n_bootstrap < 1:
         raise ValueError("n_bootstrap must be >= 1")
-
     rng = np.random.default_rng(seed)
     n = len(y_true)
-
-    if groups is None:
-        draws = (rng.integers(0, n, size=n) for _ in range(n_bootstrap))
-    else:
+    if groups is not None:
         groups = np.asarray(groups)
         if len(groups) != n:
             raise ValueError("groups must have one entry per row")
         _, inverse = np.unique(groups, return_inverse=True)
         rows_by_group = [np.flatnonzero(inverse == g) for g in range(inverse.max() + 1)]
         n_groups = len(rows_by_group)
-        draws = (
-            np.concatenate([rows_by_group[g] for g in rng.integers(0, n_groups, size=n_groups)])
-            for _ in range(n_bootstrap)
-        )
-
-    aucs = []
-    for idx in draws:
+    for _ in range(n_bootstrap):
+        if groups is None:
+            idx = rng.integers(0, n, size=n)
+        else:
+            picks = rng.integers(0, n_groups, size=n_groups)
+            idx = np.concatenate([rows_by_group[g] for g in picks])
         yt = y_true[idx]
-        if yt.min() == yt.max():  # single class -> AUC undefined
-            continue
-        aucs.append(roc_auc_score(yt, y_prob[idx]))
+        if yt.min() != yt.max():
+            yield idx
 
-    n_valid = len(aucs)
+
+def _percentile_ci(values: list[float], n_bootstrap: int, ci_level: float) -> tuple[float, float]:
+    n_valid = len(values)
     if n_valid == 0:
         raise ValueError("No bootstrap resample contained both classes")
     if n_valid < 0.9 * n_bootstrap:
@@ -121,11 +194,11 @@ def bootstrap_auc_ci(
             f"Only {n_valid}/{n_bootstrap} bootstrap resamples had both classes; "
             "the CI may be unreliable (too few positives?).",
             RuntimeWarning,
-            stacklevel=2,
+            stacklevel=3,
         )
     alpha = (1 - ci_level) / 2
-    low, high = np.quantile(aucs, [alpha, 1 - alpha])
-    return float(low), float(high), n_valid
+    low, high = np.quantile(values, [alpha, 1 - alpha])
+    return float(low), float(high)
 
 
 def evaluate_binary(

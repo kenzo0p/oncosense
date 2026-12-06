@@ -91,7 +91,11 @@ def clinical_cfg(tmp_path, clinical_df) -> dict:
     return {
         "seed": 7,
         "run_name": "clinical_test",
-        "paths": {"reports_dir": str(tmp_path / "reports"), "models_dir": str(tmp_path / "models")},
+        "paths": {
+            "reports_dir": str(tmp_path / "reports"),
+            "models_dir": str(tmp_path / "models"),
+            "predictions_dir": str(tmp_path / "predictions"),
+        },
         "data": {"patient_col": "patient_id", "label_col": "label"},
         "split": {"file": str(split_file), "test_size": 0.25, "stratify": True},
         "cv": {"n_splits": 3},

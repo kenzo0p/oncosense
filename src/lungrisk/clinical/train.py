@@ -9,7 +9,10 @@ Protocol (all splits by patient, see CLAUDE.md):
 2. K-fold CV *within train*, grouped by patient: pooled out-of-fold predictions are
    evaluated as ``cv_oof``. Use this for model and hyper-parameter choices.
 3. Refit on all training patients; evaluate once on the held-out test patients (``test``).
-4. Save the fitted pipeline to ``models/<run>/model.joblib`` (gitignored).
+4. Save the fitted pipeline to ``models/<run>/model.joblib`` and per-patient predictions
+   (out-of-fold for training patients, final model for test patients) to
+   ``data/processed/predictions/<run>_clinical.csv`` (both gitignored), the Stage 3 input
+   (format in ``lungrisk.common.predictions``).
 
 Each evaluation writes AUC with 95% bootstrap CI, Brier score and a calibration plot to
 ``reports/runs/<run>/``. Patient IDs are never written to ``reports/``.
@@ -32,16 +35,27 @@ from lungrisk.common.cohort_split import apply_split, load_split
 from lungrisk.common.config import load_config
 from lungrisk.common.log import get_logger
 from lungrisk.common.metrics import BinaryMetrics
+from lungrisk.common.predictions import (
+    OOF,
+    TEST,
+    make_predictions,
+    prediction_path,
+    predictions_dir,
+    save_predictions,
+)
 from lungrisk.common.splits import patient_kfold
 from lungrisk.common.tracking import start_run
 
 logger = get_logger(__name__)
+
+STAGE = "clinical"  # prediction files are <run>_clinical.csv
 
 
 @dataclass
 class ClinicalTrainResult:
     run_dir: Path
     model_path: Path
+    predictions_path: Path
     cv_metrics: BinaryMetrics
     test_metrics: BinaryMetrics
     # Kept in memory only (for checks); never saved to reports/.
@@ -57,6 +71,7 @@ def train_clinical(cfg: dict[str, Any], df: pd.DataFrame | None = None) -> Clini
     categorical = list(feat_cfg.get("categorical") or [])
     feature_cols = numeric + categorical
     seed = cfg["seed"]
+    pred_dir = predictions_dir(cfg)
 
     raw = (
         df
@@ -115,9 +130,38 @@ def train_clinical(cfg: dict[str, Any], df: pd.DataFrame | None = None) -> Clini
         model_path = models_dir / run.dir.name / "model.joblib"
         model_path.parent.mkdir(parents=True, exist_ok=True)
         joblib.dump(final, model_path)
+
+        preds = pd.concat(
+            [
+                make_predictions(
+                    train[patient_col],
+                    OOF,
+                    y_train,
+                    oof,
+                    patient_col=patient_col,
+                    label_col=label_col,
+                ),
+                make_predictions(
+                    test[patient_col],
+                    TEST,
+                    test[label_col],
+                    p_test,
+                    patient_col=patient_col,
+                    label_col=label_col,
+                ),
+            ],
+            ignore_index=True,
+        )
+        predictions_path = save_predictions(
+            preds,
+            prediction_path(pred_dir, run.dir.name, STAGE),
+            patient_col=patient_col,
+            label_col=label_col,
+        )
         run.save_metrics(
             {
                 "model_path": str(model_path),
+                "predictions_path": str(predictions_path),
                 "model_type": cfg["model"]["type"],
                 "features": feature_cols,
                 "n_train_patients": len(train),
@@ -130,6 +174,7 @@ def train_clinical(cfg: dict[str, Any], df: pd.DataFrame | None = None) -> Clini
     return ClinicalTrainResult(
         run_dir=run.dir,
         model_path=model_path,
+        predictions_path=predictions_path,
         cv_metrics=cv_metrics,
         test_metrics=test_metrics,
         train_patients=set(train[patient_col]),
@@ -149,7 +194,8 @@ def main(argv: list[str] | None = None) -> None:
             f"({m.ci_level:.0%} CI {m.auc_ci_low:.3f}-{m.auc_ci_high:.3f})  "
             f"Brier {m.brier:.4f}  n={m.n}"
         )
-    print(f"Run folder: {result.run_dir}\nModel:      {result.model_path}")
+    print(f"Run folder:  {result.run_dir}\nModel:       {result.model_path}")
+    print(f"Predictions: {result.predictions_path}")
 
 
 if __name__ == "__main__":

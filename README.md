@@ -10,7 +10,7 @@ BE project. This repository starts with the **lung cancer** module (`lungrisk`).
 |---|---|---|
 | 1 | `lungrisk.clinical` | Tabular risk model from clinical data (age, smoking history, ...) |
 | 2 | `lungrisk.ct` | CT pipeline: load (SimpleITK), lung mask (lungmask), preprocess, 3D model (MONAI/PyTorch) |
-| 3 | `lungrisk.fusion` | Combine clinical and CT information per patient |
+| 3 | `lungrisk.fusion` | Late fusion: stack the clinical and CT predictions per patient |
 | 4 | `lungrisk.explain` | Explanations: SHAP for tabular models, saliency for CT |
 | - | `lungrisk.common` | Config, logging, metrics, seeds, patient-level splits, run tracking |
 
@@ -112,6 +112,8 @@ Models: `logistic_regression` (default) or `xgboost`. Outputs:
 - `reports/runs/<timestamp>_clinical_baseline/`: `metrics.json` (AUC + 95% CI, Brier),
   `figures/calibration_{cv_oof,test}.png`, `config.yaml`, `artifacts.json`, `run.log`
 - `models/<same run name>/model.joblib` (gitignored)
+- `data/processed/predictions/<same run name>_clinical.csv` (gitignored): out-of-fold
+  probabilities for the training patients and test probabilities, the Stage 3 input
 
 ## Stage 2: CT model
 
@@ -130,11 +132,40 @@ per patient to a lung cancer probability.
    the shared split, validation patients carved out of the training patients,
    training with early stopping on validation loss, then one evaluation on the test
    patients. Training refuses a cache made with different preprocessing settings.
+   For Stage 3, set `train.cv_folds` (e.g. 5) first: K-fold CV over the training patients
+   gives every training patient an out-of-fold CT prediction (`cv_oof` metrics), at the
+   cost of K extra trainings. The final model and its test results are the same either way.
 
 Outputs: `reports/runs/<timestamp>_ct_baseline/` (`metrics.json` with AUC + 95% CI and
-Brier for `val` and `test`, calibration plots, `history.json`, `artifacts.json`),
-`models/<run>/model.pt` and per-patient probabilities in
+Brier for `val`, `test` and with CV `cv_oof`, calibration plots, `history.json`,
+`artifacts.json`), `models/<run>/model.pt` and per-patient probabilities in
 `data/processed/predictions/<run>_ct.csv` (both gitignored).
+
+## Stage 3: fusion model
+
+`lungrisk.fusion` combines the two stages per patient by stacking (late fusion): a
+logistic regression on `logit(prob)` of the clinical and the CT prediction.
+
+1. Train Stage 1 and Stage 2 on the shared split (Stage 2 with `train.cv_folds`).
+2. `make train-fusion`. `fusion.inputs` in `configs/fusion.yaml` picks each stage's
+   prediction file: `latest` (newest run) or a path to pin one.
+
+Every stage writes the same per-patient file format (`lungrisk.common.predictions`):
+`patient_id, split, label, prob`, where `split` is `oof` (a training patient, predicted by
+a model not fitted on them) or `test`. Fusion checks each file against the shared split
+and refuses one made with a different split. It uses the patients present in both files,
+fits only on `oof` rows and evaluates once on `test` rows. Without `train.cv_folds`,
+Stage 2 has `oof` rows only for its validation patients, so fusion fits on few patients
+(it logs a warning).
+
+Outputs: `reports/runs/<timestamp>_fusion_baseline/`. `metrics.json` holds AUC + 95% CI
+and Brier for the fusion (`cv_oof`: meta-model CV inside the training patients; `test`)
+and for each input alone on the same patients (`*_clinical_only`, `*_ct_only`), with
+calibration plots for each. `auc_difference` holds the paired bootstrap 95% CI of
+AUC(fusion) - AUC(input); a CI that excludes 0 means fusion differs from that input.
+`artifacts.json` records the input files used and the coefficients. Also
+`models/<run>/fusion.joblib` and `data/processed/predictions/<run>_fusion.csv`
+(gitignored).
 
 ## Data
 

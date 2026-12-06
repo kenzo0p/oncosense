@@ -8,6 +8,8 @@ import yaml
 from conftest import write_split
 
 from lungrisk.clinical.train import train_clinical
+from lungrisk.common.cohort_split import load_split
+from lungrisk.common.predictions import check_against_split, load_predictions
 from lungrisk.ct.model import build_ct_model
 from lungrisk.ct.train import EarlyStopping, main, resolve_device, train_ct
 
@@ -121,10 +123,43 @@ def test_best_checkpoint_reloads(setup, trained):
 def test_predictions_saved_outside_reports(setup, trained):
     _, cfg = setup
     assert str(trained.predictions_path).startswith(cfg["paths"]["predictions_dir"])
-    preds = pd.read_csv(trained.predictions_path)
-    assert set(preds["split"]) == {"val", "test"}
+    assert trained.predictions_path.name == f"{trained.run_dir.name}_ct.csv"
+    preds = load_predictions(trained.predictions_path, patient_col="patient_id", label_col="label")
+    # Without CV, only the validation patients have an out-of-sample prediction.
+    assert set(preds.loc[preds.split == "oof", "patient_id"]) == trained.val_patients
     assert set(preds.loc[preds.split == "test", "patient_id"]) == trained.test_patients
-    assert preds["ct_prob"].between(0, 1).all()
+    split = load_split(cfg["split"]["file"], patient_col="patient_id")
+    check_against_split(preds, split, patient_col="patient_id")
+
+
+def test_cv_folds_give_every_training_patient_an_oof_prediction(setup, trained):
+    _, cfg = setup
+    cv_cfg = {**cfg, "train": {**cfg["train"], "cv_folds": 2}}
+    result = train_ct(cv_cfg)
+    preds = load_predictions(result.predictions_path, patient_col="patient_id", label_col="label")
+    oof = preds[preds.split == "oof"]
+    assert set(oof["patient_id"]) == trained.train_patients | trained.val_patients
+    metrics = json.loads((result.run_dir / "metrics.json").read_text())
+    assert metrics["cv_oof"]["n"] == len(oof)
+    assert (result.run_dir / "figures" / "calibration_cv_oof.png").exists()
+    history = json.loads((result.run_dir / "history.json").read_text())
+    assert [f["fold"] for f in history["cv_folds"]] == [0, 1]
+    assert (result.model_path.parent / "cv_fold1.pt").exists()
+    # The final model is seeded the same way, so CV does not change the test results.
+    assert result.history == trained.history
+    assert result.test_metrics == trained.test_metrics
+    before = load_predictions(trained.predictions_path, patient_col="patient_id", label_col="label")
+    pd.testing.assert_frame_equal(
+        preds[preds.split == "test"].reset_index(drop=True),
+        before[before.split == "test"].reset_index(drop=True),
+    )
+
+
+@pytest.mark.parametrize("folds", [1, -2, 2.5, True])
+def test_bad_cv_folds_rejected(setup, folds):
+    _, cfg = setup
+    with pytest.raises(ValueError, match="cv_folds"):
+        train_ct({**cfg, "train": {**cfg["train"], "cv_folds": folds}})
 
 
 def test_same_seed_same_results(setup, trained):
@@ -184,24 +219,25 @@ def test_uses_the_shared_split_file(setup, trained):
     )
 
 
-def test_no_patient_is_test_in_one_stage_and_train_in_the_other(tmp_path_factory):
-    """Stage 1 and Stage 2 on overlapping cohorts with one shared split file."""
+def test_stage_1_2_3_chain_on_one_shared_split(tmp_path_factory):
+    """Stage 1 and Stage 2 on overlapping cohorts with one shared split file, then Stage 3
+    fusion on their real prediction files: no patient is tested in one stage and trained
+    on in another, and fusion only fits on out-of-sample predictions."""
     from lungrisk.common.cohort_split import assign_split
+    from lungrisk.fusion.train import train_fusion
 
-    root = tmp_path_factory.mktemp("cross")
-    processed = build_cache(root, n=60)  # CT patients CT0000-CT0059
+    root = tmp_path_factory.mktemp("chain")
+    processed = build_cache(root, n=60)  # CT patients CT0000-CT0059, label = i % 3 == 0
     ct = pd.read_csv(processed / "manifest.csv", dtype={"patient_id": str})
+    # Clinical cohort: CT0020-CT0089 (40 shared with CT, 30 clinical-only), same label rule
+    numbers = np.arange(20, 90)
+    ids = [f"CT{i:04d}" for i in numbers]
+    labels = (numbers % 3 == 0).astype(int)
+    shared = set(ct["patient_id"]) & set(ids)
+    assert (ct.set_index("patient_id").loc[sorted(shared), "label"] == labels[:40]).all()
     rng = np.random.default_rng(0)
-    # Clinical cohort: CT0030-CT0089 (30 shared with CT, 30 clinical-only), same labels
-    ids = [f"CT{i:04d}" for i in range(30, 90)]
-    labels = (
-        ct.set_index("patient_id")["label"]
-        .reindex(ids)
-        .fillna(pd.Series((np.arange(60) % 3 == 0).astype(int), index=ids))
-        .astype(int)
-    )
     clinical = pd.DataFrame(
-        {"patient_id": ids, "label": labels.to_numpy(), "num": rng.normal(size=60) + labels}
+        {"patient_id": ids, "label": labels, "num": rng.normal(size=len(ids)) + labels}
     )
     union = pd.concat([ct[["patient_id", "label"]], clinical[["patient_id", "label"]]])
     split_file = root / "splits.csv"
@@ -213,15 +249,25 @@ def test_no_patient_is_test_in_one_stage_and_train_in_the_other(tmp_path_factory
         seed=3,
     ).to_csv(split_file, index=False)
 
-    ct_result = train_ct(make_cfg(root, processed, split_file))
+    ct_cfg = make_cfg(root, processed, split_file)
+    ct_cfg["train"]["cv_folds"] = 2  # out-of-fold CT predictions for every training patient
+    ct_result = train_ct(ct_cfg)
+    paths = {
+        "reports_dir": str(root / "reports"),
+        "models_dir": str(root / "models"),
+        "predictions_dir": str(root / "predictions"),
+    }
+    common = {
+        "seed": 3,
+        "paths": paths,
+        "data": {"patient_col": "patient_id", "label_col": "label"},
+        "split": {"file": str(split_file), "test_size": 0.25},
+        "cv": {"n_splits": 3},
+        "evaluation": {"n_bootstrap": 50},
+    }
     clinical_result = train_clinical(
         {
-            "seed": 3,
-            "paths": {"reports_dir": str(root / "reports"), "models_dir": str(root / "models")},
-            "data": {"patient_col": "patient_id", "label_col": "label"},
-            "split": {"file": str(split_file), "test_size": 0.25},
-            "cv": {"n_splits": 3},
-            "evaluation": {"n_bootstrap": 50},
+            **common,
             "features": {"numeric": ["num"], "categorical": []},
             "model": {"type": "logistic_regression"},
         },
@@ -231,5 +277,28 @@ def test_no_patient_is_test_in_one_stage_and_train_in_the_other(tmp_path_factory
     ct_fit = ct_result.train_patients | ct_result.val_patients
     assert ct_result.test_patients.isdisjoint(clinical_result.train_patients)
     assert clinical_result.test_patients.isdisjoint(ct_fit)
-    shared = set(ct["patient_id"]) & set(clinical["patient_id"])
     assert ct_result.test_patients & shared == clinical_result.test_patients & shared
+
+    fusion = train_fusion(
+        {
+            **common,
+            "run_name": "fusion_chain",
+            "fusion": {
+                "strategy": "late",
+                "inputs": {
+                    "clinical": str(clinical_result.predictions_path),
+                    "ct": str(ct_result.predictions_path),
+                },
+            },
+            "model": {"type": "logistic_regression", "params": {}},
+        }
+    )
+    assert fusion.test_patients == ct_result.test_patients & clinical_result.test_patients
+    assert fusion.train_patients == ct_fit & clinical_result.train_patients
+    assert fusion.train_patients | fusion.test_patients == shared
+    for stage_test in (ct_result.test_patients, clinical_result.test_patients):
+        assert fusion.train_patients.isdisjoint(stage_test)
+    for stage_fit in (ct_fit, clinical_result.train_patients):
+        assert fusion.test_patients.isdisjoint(stage_fit)
+    metrics = json.loads((fusion.run_dir / "metrics.json").read_text())
+    assert {"test", "test_clinical_only", "test_ct_only", "auc_difference"} <= set(metrics)

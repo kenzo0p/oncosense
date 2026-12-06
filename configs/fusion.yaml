@@ -1,11 +1,20 @@
-# Stage 3: clinical + CT fusion
+# Stage 3: clinical + CT fusion (late fusion by stacking)
 extends: base.yaml
 run_name: fusion_baseline
 
 fusion:
-  strategy: late # late (combine stage outputs) | intermediate (concatenate embeddings)
-  join: inner # patients must exist in both modalities
+  strategy: late # logistic regression on logit(prob) of each stage's prediction
+  # Per-patient prediction files written by the earlier stages to paths.predictions_dir.
+  # "latest" = newest <run>_<stage>.csv; give a file path instead to pin a run
+  # (the files used are recorded in the run's artifacts.json either way).
+  # Only patients present in every input are used (inner join).
+  inputs:
+    clinical: latest # from `make train-clinical`
+    ct: latest # from `make train-ct` (set train.cv_folds in ct.yaml for full coverage)
+
+cv:
+  n_splits: 5 # meta-model CV within the training patients (patient-grouped)
 
 model:
   type: logistic_regression
-  params: {}
+  params: {} # passed to sklearn LogisticRegression (random_state comes from seed)

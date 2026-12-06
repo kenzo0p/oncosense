@@ -2,7 +2,12 @@ import numpy as np
 import pytest
 from sklearn.metrics import roc_auc_score
 
-from lungrisk.common.metrics import bootstrap_auc_ci, evaluate_binary, plot_calibration
+from lungrisk.common.metrics import (
+    bootstrap_auc_ci,
+    bootstrap_auc_difference,
+    evaluate_binary,
+    plot_calibration,
+)
 
 
 def test_evaluate_binary_reports_auc_ci_and_brier(scores):
@@ -66,3 +71,63 @@ def test_plot_calibration_writes_png(tmp_path, scores):
     out = plot_calibration(y, p, tmp_path / "figs" / "cal.png", n_bins=5)
     assert out.exists()
     assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_auc_difference_of_a_model_with_itself_is_zero(scores):
+    y, p = scores
+    d = bootstrap_auc_difference(y, p, p, seed=0, n_bootstrap=200)
+    assert d.delta == d.ci_low == d.ci_high == 0.0
+    assert d.auc_a == d.auc_b == pytest.approx(roc_auc_score(y, p))
+
+
+def test_auc_difference_detects_a_better_model(scores):
+    y, p = scores
+    rng = np.random.default_rng(5)
+    worse = np.clip(p + rng.normal(0, 0.3, size=len(p)), 0, 1)
+    d = bootstrap_auc_difference(y, p, worse, seed=0, n_bootstrap=500)
+    assert d.delta == pytest.approx(roc_auc_score(y, p) - roc_auc_score(y, worse))
+    assert 0 < d.ci_low < d.delta < d.ci_high
+    assert d.n == len(y) and d.n_bootstrap_valid == 500
+    flipped = bootstrap_auc_difference(y, worse, p, seed=0, n_bootstrap=500)
+    assert flipped.delta == pytest.approx(-d.delta)
+    assert (flipped.ci_low, flipped.ci_high) == pytest.approx((-d.ci_high, -d.ci_low))
+
+
+def test_paired_ci_is_narrower_than_unpaired(scores):
+    """Pairing keeps the correlation between two similar models; this is why it is used."""
+    y, p = scores
+    rng = np.random.default_rng(6)
+    q = np.clip(p + rng.normal(0, 0.05, size=len(p)), 0, 1)  # nearly the same model
+    d = bootstrap_auc_difference(y, p, q, seed=0, n_bootstrap=300)
+    lo_p, hi_p, _ = bootstrap_auc_ci(y, p, seed=0, n_bootstrap=300)
+    assert (d.ci_high - d.ci_low) < (hi_p - lo_p) / 2
+
+
+def test_auc_difference_is_seeded_and_uses_groups(scores):
+    y, p = scores
+    q = p[::-1].copy()
+    a = bootstrap_auc_difference(y, p, q, seed=1, n_bootstrap=100)
+    assert a == bootstrap_auc_difference(y, p, q, seed=1, n_bootstrap=100)
+    assert a != bootstrap_auc_difference(y, p, q, seed=2, n_bootstrap=100)
+    groups = np.arange(len(y))
+    # One row per patient: the patient bootstrap draws the same rows as the row bootstrap.
+    g = bootstrap_auc_difference(y, p, q, seed=1, n_bootstrap=100, groups=groups)
+    assert g.ci_low == pytest.approx(a.ci_low) and g.ci_high == pytest.approx(a.ci_high)
+    assert set(a.to_dict()) >= {"delta", "ci_low", "ci_high", "ci_level", "n"}
+
+
+@pytest.mark.parametrize(
+    ("p_b", "kwargs", "match"),
+    [
+        ([0.1, 0.2], {}, "Length"),
+        ([0.1, 0.2, np.nan, 0.4], {}, "NaN"),
+        ([0.1, 0.2, 0.3, 1.5], {}, r"\[0, 1\]"),
+        ([0.1, 0.2, 0.3, 0.4], {"ci_level": 1.0}, "ci_level"),
+        ([0.1, 0.2, 0.3, 0.4], {"n_bootstrap": 0}, "n_bootstrap"),
+        ([0.1, 0.2, 0.3, 0.4], {"groups": [1, 2]}, "groups"),
+    ],
+)
+def test_auc_difference_input_validation(p_b, kwargs, match):
+    y, p_a = [0, 1, 0, 1], [0.2, 0.9, 0.3, 0.6]
+    with pytest.raises(ValueError, match=match):
+        bootstrap_auc_difference(y, p_a, p_b, seed=0, **kwargs)

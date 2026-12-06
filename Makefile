@@ -1,7 +1,7 @@
 # Use the project virtualenv if it exists, otherwise whatever python3 is on PATH.
 PYTHON ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 
-.PHONY: help install lint format test check split train-clinical preprocess-ct train-ct api app clean
+.PHONY: help install lint format test check split train-clinical preprocess-ct train-ct train-fusion api app clean
 
 help:
 	@echo "make install  - install package + dev tools into the active Python"
@@ -13,6 +13,7 @@ help:
 	@echo "make train-clinical - train + evaluate the Stage 1 clinical model"
 	@echo "make preprocess-ct  - lung-mask, crop, window, resize and cache CT volumes"
 	@echo "make train-ct       - train + evaluate the Stage 2 CT model on the cache"
+	@echo "make train-fusion   - train + evaluate the Stage 3 fusion model on Stage 1 + 2 predictions"
 	@echo "make api      - run the FastAPI server (uvicorn, reload)"
 	@echo "make app      - run the Streamlit app"
 	@echo "make clean    - remove caches"
@@ -44,6 +45,9 @@ preprocess-ct:
 
 train-ct:
 	$(PYTHON) -m lungrisk.ct.train --config configs/ct.yaml
+
+train-fusion:
+	$(PYTHON) -m lungrisk.fusion.train --config configs/fusion.yaml
 
 api:
 	$(PYTHON) -m uvicorn api.main:app --reload

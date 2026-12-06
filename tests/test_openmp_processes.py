@@ -57,7 +57,7 @@ def test_stage1_xgboost_training_runs_without_torch():
         split.to_csv(f"{d}/splits.csv", index=False)
         train_clinical({
             "seed": 1,
-            "paths": {"reports_dir": d, "models_dir": d},
+            "paths": {"reports_dir": d, "models_dir": d, "predictions_dir": d},
             "data": {"patient_col": "pid", "label_col": "y"},
             "split": {"file": f"{d}/splits.csv", "test_size": 0.25},
             "cv": {"n_splits": 3},
@@ -80,6 +80,42 @@ def test_stage2_modules_do_not_import_xgboost():
         model = build_ct_model({"architecture": "resnet10"})
         model(torch.rand(2, 1, 16, 16, 16)).sum().backward()  # multi-threaded torch works
         assert "xgboost" not in sys.modules, "Stage 2 must not load xgboost"
+        """
+    )
+    assert proc.returncode == 0, proc.stderr[-2000:]
+
+
+def test_stage3_fusion_runs_without_torch_or_xgboost():
+    proc = run(
+        """
+        import sys, tempfile, numpy as np, pandas as pd
+        from lungrisk.common.cohort_split import assign_split
+        from lungrisk.fusion.train import train_fusion
+        rng = np.random.default_rng(0)
+        n = 200
+        ids = [f"S{i}" for i in range(n)]
+        y = (rng.random(n) < 0.4).astype(int)
+        d = tempfile.mkdtemp()
+        split = assign_split(pd.DataFrame({"pid": ids, "y": y}), patient_col="pid",
+                             label_col="y", test_size=0.25, seed=1)
+        split.to_csv(f"{d}/splits.csv", index=False)
+        oof = np.where(split.set_index("pid").loc[ids, "split"] == "train", "oof", "test")
+        for stage in ("clinical", "ct"):
+            p = 1 / (1 + np.exp(-(2 * y - 1 + rng.normal(size=n))))
+            pd.DataFrame({"pid": ids, "split": oof, "y": y, "prob": p}).to_csv(
+                f"{d}/20261201-100000_r_{stage}.csv", index=False)
+        train_fusion({
+            "seed": 1,
+            "paths": {"reports_dir": d, "models_dir": d, "predictions_dir": d},
+            "data": {"patient_col": "pid", "label_col": "y"},
+            "split": {"file": f"{d}/splits.csv", "test_size": 0.25},
+            "cv": {"n_splits": 3},
+            "evaluation": {"n_bootstrap": 20},
+            "fusion": {"inputs": {"clinical": "latest", "ct": "latest"}},
+            "model": {"type": "logistic_regression"},
+        })
+        assert "torch" not in sys.modules, "Stage 3 must not load torch"
+        assert "xgboost" not in sys.modules, "Stage 3 must not load xgboost"
         """
     )
     assert proc.returncode == 0, proc.stderr[-2000:]

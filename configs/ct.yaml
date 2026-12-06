@@ -39,6 +39,10 @@ model:
 
 train:
   val_size: 0.2 # fraction of training patients held out for epoch selection
+  # K-fold CV over the training patients -> an out-of-fold CT prediction for every
+  # training patient, which Stage 3 fusion fits on. 0 = off: Stage 3 then only gets the
+  # validation patients. Costs cv_folds extra trainings.
+  cv_folds: 0
   epochs: 50
   batch_size: 4
   lr: 1.0e-4
