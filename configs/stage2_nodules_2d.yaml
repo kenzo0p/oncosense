@@ -1,0 +1,17 @@
+# Stage 2 2D baseline: ImageNet ResNet-18 (torchvision) on the three central orthogonal
+# slices of each patch (axial, coronal, sagittal as the 3 input channels).
+#   make train-nodules-2d   # = python -m lungrisk.ct.train --config configs/stage2_nodules_2d.yaml
+# The ImageNet weights are downloaded on first use (to the torch hub cache).
+extends: stage2_nodules.yaml
+run_name: nodule_resnet2d_imagenet
+
+model:
+  architecture: resnet18_2d_imagenet
+  pretrained: true # torchvision ResNet18_Weights.IMAGENET1K_V1; false = random init
+  # The 48 x 48 slices are resized (bilinear) to this side before the network, so the
+  # last feature map is not 2 x 2. Engineering choice; null = no resize.
+  input_size: 112
+
+train:
+  batch_size: 64
+  lr: 1.0e-4 # fine-tuning a pretrained network

@@ -8,7 +8,7 @@ CT_WORKERS ?= 1
 CT_INPUT ?= data/raw/luna16
 CT_OUTPUT ?= data/processed/ct_cache
 
-.PHONY: help install lint format test check split synthetic-clinical train-clinical preprocess-ct preprocess-ct-folder patches train-ct train-fusion explain explain-tabular explain-ct api app clean
+.PHONY: help install lint format test check split synthetic-clinical train-clinical preprocess-ct preprocess-ct-folder patches train-ct train-nodules train-nodules-2d train-fusion explain explain-tabular explain-ct api app clean
 
 help:
 	@echo "make install  - install package + dev tools into the active Python"
@@ -23,6 +23,8 @@ help:
 	@echo "make preprocess-ct-folder CT_INPUT=... CT_OUTPUT=... - the same for any folder of scans"
 	@echo "make patches        - LUNA25 / LUNA16 nodule patches, patient splits, class counts"
 	@echo "make train-ct       - train + evaluate the Stage 2 CT model on the cache"
+	@echo "make train-nodules  - Stage 2: 3D ResNet-18 nodule malignancy on the LUNA25 patches"
+	@echo "make train-nodules-2d - Stage 2: 2D ImageNet ResNet-18 baseline on 3 slices per patch"
 	@echo "make train-fusion   - train + evaluate the Stage 3 fusion model on Stage 1 + 2 predictions"
 	@echo "make explain-tabular - Stage 4: SHAP for the clinical and fusion models"
 	@echo "make explain-ct     - Stage 4: Grad-CAM saliency maps for the CT model"
@@ -73,6 +75,13 @@ patches:
 
 train-ct:
 	$(PYTHON) -m lungrisk.ct.train --config configs/ct.yaml
+
+# Nodule malignancy on the patches of `make patches`; runs logged to reports/stage2_runs.csv.
+train-nodules:
+	$(PYTHON) -m lungrisk.ct.train --config configs/stage2_nodules.yaml
+
+train-nodules-2d:
+	$(PYTHON) -m lungrisk.ct.train --config configs/stage2_nodules_2d.yaml
 
 train-fusion:
 	$(PYTHON) -m lungrisk.fusion.train --config configs/fusion.yaml

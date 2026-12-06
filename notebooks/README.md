@@ -17,5 +17,9 @@ Notebooks here:
   with their lung masks outlined, the sidecars, and coordinate mapping (LUNA16 nodules
   with `LUNGRISK_CT_ANNOTATIONS`). Cache folder: `LUNGRISK_CT_CACHE`. Its figures show
   scans. `tests/test_ct_preprocessing_notebook.py` runs it on synthetic phantoms.
+- `03_stage2_kaggle_colab.ipynb`: trains the Stage 2 nodule models (3D ResNet-18 and the
+  2D ImageNet baseline) on a Kaggle or Colab GPU: clones the repo, finds the uploaded
+  patches, trains, saves weights and metrics. `tests/test_stage2_notebook.py` runs it on
+  synthetic patches.
 
 Jupyter is not in the base install: `.venv/bin/python -m pip install -e ".[notebooks]"`.

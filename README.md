@@ -336,6 +336,49 @@ same flips, rotations and shift, then crops them to 48 x 48 (3 channels). Augmen
 seeded by (seed, epoch, index): call `set_epoch` each epoch. Use `item["patient"]` as
 `groups` in `run.evaluate_binary`, since a patient can have several nodules.
 
+### Nodule malignancy model (LUNA25 patches)
+
+`lungrisk.ct.train.train_nodule_model` with the patch networks of `lungrisk.ct.models`:
+
+```bash
+make train-nodules     # 3D ResNet-18 (MONAI), configs/stage2_nodules.yaml
+make train-nodules-2d  # 2D ImageNet ResNet-18 on the 3 central slices, configs/stage2_nodules_2d.yaml
+```
+
+Both train on the LUNA25 patches of `make patches` with the patients of `splits.json`:
+the training patients to fit, the validation patients for early stopping and the
+threshold, the test patients once at the end.
+
+- **Loss** (`train.loss`): `weighted_bce` (positive weight = benign / malignant training
+  patches), `focal` (Lin et al., ICCV 2017, doi:10.1109/ICCV.2017.324: gamma 2, alpha
+  0.25) or `bce`. Both reweightings shift the predicted probabilities: check the
+  calibration plots (no recalibration step yet).
+- **Optimisation**: AdamW, linear warm-up then cosine decay per step, mixed precision
+  (float16 autocast and gradient scaling) on CUDA only, early stopping on the validation
+  AUC per nodule (`train.early_stopping_patience`); the best epoch is reloaded.
+- **2D baseline**: torchvision's ImageNet ResNet-18 weights (downloaded to the torch cache
+  on first use) with their normalisation; the 48 x 48 slices are resized to
+  `model.input_size` (112). `model.pretrained: false` trains it from scratch.
+- **Evaluation** on val and test, per nodule (the bootstrap resamples patients) and per
+  patient (score = highest nodule probability; label = any malignant nodule). Each gets
+  Stage 1's metrics (AUC + 95% CI, Brier, calibration plot, slope and intercept) plus
+  the sensitivity at 90% specificity (`evaluation.specificity`) with a bootstrap CI. On
+  test also the sensitivity and specificity at the threshold chosen on val.
+
+Outputs: the run folder (`metrics.json`, `stage2_metrics.csv`, calibration plots,
+`history.json`, `artifacts.json`), `models/<run>/model.pt`, per-patient scores in
+`data/processed/predictions/<run>_ctnodule.csv` (val rows as `oof`, then `test`) and
+per-patch scores in `<run>_ctnodule_patches.csv` (all gitignored), and one row per run
+in `reports/stage2_runs.csv` (settings and metrics only, no patient IDs). Stage 3 still
+reads the whole-scan model's `<run>_ct.csv`.
+
+**Kaggle / Colab**: `notebooks/03_stage2_kaggle_colab.ipynb` clones the repo (set
+`LUNGRISK_REPO_URL`; a private repo needs a `GITHUB_TOKEN` secret), finds the data (a
+private Kaggle dataset, a Google Drive folder or a zip on Drive holding `patches/`,
+`splits.json` and `splits.csv`), trains both configs on the GPU and saves the weights,
+metrics and `stage2_runs.csv` to one output folder. Add the new rows of that
+`stage2_runs.csv` to the repo's `reports/stage2_runs.csv`.
+
 ## Stage 3: fusion model
 
 `lungrisk.fusion` combines the two stages per patient by stacking (late fusion): a

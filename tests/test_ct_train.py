@@ -10,7 +10,7 @@ from conftest import write_split
 from lungrisk.clinical.train import train_clinical
 from lungrisk.common.cohort_split import load_split
 from lungrisk.common.predictions import check_against_split, load_predictions
-from lungrisk.ct.model import build_ct_model
+from lungrisk.ct.models import build_ct_model
 from lungrisk.ct.train import EarlyStopping, main, resolve_device, train_ct
 
 SHAPE = [16, 16, 16]

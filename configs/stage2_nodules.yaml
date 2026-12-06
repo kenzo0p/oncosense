@@ -1,0 +1,41 @@
+# Stage 2 nodule malignancy model: 3D ResNet-18 (MONAI) on the LUNA25 patches of
+# `make patches` (configs/nodules.yaml), patient splits from splits.json / split.file.
+#   make train-nodules   # = python -m lungrisk.ct.train --config configs/stage2_nodules.yaml
+# Kaggle / Colab: notebooks/03_stage2_kaggle_colab.ipynb. Code: lungrisk.ct.train
+# (train_nodule_model), lungrisk.ct.models (build_patch_model).
+# Training settings below are engineering choices (not medical constants), to be tuned
+# on the validation patients only.
+extends: nodules.yaml
+task: nodule_malignancy
+run_name: nodule_resnet3d
+
+model:
+  architecture: resnet18_3d # monai.networks.nets.resnet18, 1 input channel, 1 logit
+  # params: {}  # extra keyword arguments for the MONAI ResNet (e.g. conv1_t_size)
+
+train:
+  dataset: luna25 # malignancy labels (luna16 = nodule vs not, for a later FP filter)
+  # weighted_bce: BCE with positive weight = benign / malignant training patches;
+  # focal: focal loss (focal_gamma, focal_alpha); bce: unweighted. Weighted / focal
+  # losses shift the predicted probabilities: check the calibration plots.
+  loss: weighted_bce
+  # Defaults of Lin et al., Focal Loss for Dense Object Detection, ICCV 2017,
+  # doi:10.1109/ICCV.2017.324 (an ML hyperparameter, not a clinical one).
+  focal_gamma: 2.0
+  focal_alpha: 0.25
+  epochs: 60
+  batch_size: 32
+  lr: 3.0e-4 # AdamW
+  weight_decay: 1.0e-2
+  warmup_epochs: 2 # linear warm-up, then cosine decay per step
+  min_lr_ratio: 0.01 # final learning rate = lr * min_lr_ratio
+  amp: true # mixed precision (float16 autocast + gradient scaling), CUDA only
+  early_stopping_patience: 10 # epochs without a higher validation AUC (nodule level)
+  num_workers: 2
+  device: auto # auto (CUDA if available, else CPU), cpu, cuda or mps
+
+evaluation:
+  # Sensitivity at this specificity (project requirement: 90%), with a bootstrap CI over
+  # patients; on test also at the threshold chosen on the validation patients.
+  specificity: 0.9
+  runs_csv: reports/stage2_runs.csv # one aggregate row per run (no patient IDs)

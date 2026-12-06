@@ -12,7 +12,7 @@ import yaml
 from conftest import write_split
 from torch import nn
 
-from lungrisk.ct.model import build_ct_model
+from lungrisk.ct.models import build_ct_model
 from lungrisk.ct.train import train_ct
 from lungrisk.explain.saliency import (
     GradCam,

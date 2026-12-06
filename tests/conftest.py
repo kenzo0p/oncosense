@@ -594,3 +594,124 @@ def lungs_segmenter(image):
         np.concatenate([labels[:, [0, -1], :].ravel(), labels[:, :, [0, -1]].ravel()])
     )
     return (~np.isin(labels, border) & (labels > 0)).astype(np.uint8)
+
+
+# --- synthetic nodule patches (Stage 2 nodule model) -------------------------------------
+
+PATCH_SIDE = 20  # voxels of the synthetic patches (real ones: 64)
+PATCH_CROP = 16  # augment.crop for them (real: 48)
+
+
+def make_patch(label: int, rng: np.random.Generator, side: int = PATCH_SIDE) -> np.ndarray:
+    """A [0, 1] patch with a blob at the centre: larger and brighter when ``label`` is 1."""
+    z, y, x = np.indices((side,) * 3) - (side - 1) / 2
+    radius = (4.5 if label else 2.5) + rng.normal(0, 0.4)
+    blob = (z**2 + y**2 + x**2 <= radius**2) * (0.75 if label else 0.55)
+    noise = rng.normal(0.12, 0.04, size=blob.shape)
+    return np.clip(blob + noise, 0, 1).astype(np.float16)
+
+
+def synthetic_patient(i: int) -> str:
+    return f"SYNPT{i:03d}"  # made up; distinctive, so tests can look for leaks
+
+
+def make_patch_tree(root, *, n_per_label=(10, 8), seed: int = 0, luna16: bool = True) -> dict:
+    """``make patches`` output for synthetic patients: patches/<patch_id>.npy, patches.csv,
+    splits.json and the shared split file. Per label: 2 test, 2 val, the rest train
+    patients; each has 1-3 LUNA25 nodules (a malignant patient: one malignant nodule).
+    With ``luna16``, one LUNA16 candidate per patient too (must be ignored for luna25).
+    Returns a full nodule training config (3D, CPU, 1 epoch, no pretrained weights)."""
+    from pathlib import Path
+
+    from lungrisk.ct.dataset import (
+        PATCH_TABLE,
+        PATCHES_SUBDIR,
+        TASKS,
+        patch_columns,
+        patch_id,
+        write_splits,
+    )
+
+    root = Path(root)
+    rng = np.random.default_rng(seed)
+    folder = root / "processed" / "patches"
+    (folder / PATCHES_SUBDIR).mkdir(parents=True, exist_ok=True)
+    rows, splits = [], {"train": [], "val": [], "test": []}
+    pid = 0
+    for label, n in enumerate(n_per_label):
+        for k in range(n):
+            patient = synthetic_patient(pid)
+            pid += 1
+            splits["test" if k < 2 else "val" if k < 4 else "train"].append(patient)
+            series = f"1.2.840.99.{pid}"  # made up
+            for j in range(int(rng.integers(1, 4))):
+                y = int(label == 1 and j == 0)
+                rows.append(
+                    ("luna25", patient, series, (10.0 * j, 0.0, 0.0), y, make_patch(y, rng))
+                )
+            if luna16:
+                rows.append(("luna16", patient, series, (0.0, 50.0, 0.0), 1, make_patch(1, rng)))
+    records = []
+    for dataset, patient, series, centre, y, patch in rows:
+        pid_ = patch_id(dataset, series, centre)
+        np.save(folder / PATCHES_SUBDIR / f"{pid_}.npy", patch)
+        records.append((pid_, dataset, TASKS[dataset], patient, series, *centre, y))
+    table = pd.DataFrame(records, columns=patch_columns("patient_id"))
+    table.to_csv(folder / PATCH_TABLE, index=False)
+    splits = {name: sorted(ids) for name, ids in splits.items()}
+    write_splits(root / "processed" / "splits.json", splits)
+    shared = pd.DataFrame(
+        [(p, "test" if name == "test" else "train") for name, ids in splits.items() for p in ids],
+        columns=["patient_id", "split"],
+    )
+    shared.to_csv(root / "processed" / "splits.csv", index=False)
+    return {
+        "seed": 3,
+        "task": "nodule_malignancy",
+        "run_name": "nodule_test",
+        "paths": {
+            "reports_dir": str(root / "reports"),
+            "models_dir": str(root / "models"),
+            "predictions_dir": str(root / "processed" / "predictions"),
+        },
+        "data": {
+            "patient_col": "patient_id",
+            "label_col": "label",
+            "patches_dir": str(folder),
+            "splits_json": str(root / "processed" / "splits.json"),
+        },
+        "split": {"file": str(root / "processed" / "splits.csv")},
+        "augment": {
+            "crop": PATCH_CROP,
+            "flip_axes": [0, 1, 2],
+            "flip_prob": 0.5,
+            "rotate90_planes": [[1, 2]],
+            "rotate90_prob": 0.5,
+            "intensity_shift": 0.05,
+            "intensity_prob": 0.5,
+        },
+        "model": {"architecture": "resnet18_3d"},
+        "train": {
+            "dataset": "luna25",
+            "loss": "weighted_bce",
+            "focal_gamma": 2.0,
+            "focal_alpha": 0.25,
+            "epochs": 1,
+            "batch_size": 8,
+            "lr": 1e-3,
+            "weight_decay": 1e-2,
+            "warmup_epochs": 0,
+            "min_lr_ratio": 0.0,
+            "amp": True,
+            "early_stopping_patience": 3,
+            "num_workers": 0,
+            "device": "cpu",
+        },
+        "evaluation": {
+            "n_bootstrap": 50,
+            "ci_level": 0.95,
+            "calibration_bins": 5,
+            "specificity": 0.9,
+            "runs_csv": str(root / "reports" / "stage2_runs.csv"),
+        },
+    }

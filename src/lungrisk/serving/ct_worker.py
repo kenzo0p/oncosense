@@ -43,7 +43,7 @@ def init_worker(
     import torch
 
     from lungrisk.common.seeds import set_global_seed
-    from lungrisk.ct.model import build_ct_model
+    from lungrisk.ct.models import build_ct_model
     from lungrisk.ct.preprocess import check_preprocess_config, make_segmenter
     from lungrisk.ct.train import resolve_device
 

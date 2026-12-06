@@ -60,6 +60,8 @@ make preprocess-ct   # Stage 2: cache lung-masked, windowed, resized volumes
 make preprocess-ct-folder  # any scan folder: CT_INPUT=... CT_OUTPUT=... (CT_WORKERS=4)
 make patches         # LUNA25 / LUNA16 nodule patches, splits.json, class counts per split
 make train-ct        # Stage 2: train/val/test, writes reports/runs/...
+make train-nodules   # Stage 2 nodules: 3D ResNet-18 on LUNA25 patches (+ reports/stage2_runs.csv)
+make train-nodules-2d  # 2D ImageNet ResNet-18 baseline on 3 slices per patch
 make train-fusion    # Stage 3: stack Stage 1 + 2 predictions, writes reports/runs/...
 make explain         # Stage 4: SHAP (clinical, fusion) + Grad-CAM (CT), two processes
 make api       # uvicorn api.main:app --reload (serves configs/serving.yaml runs)

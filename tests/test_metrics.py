@@ -8,6 +8,8 @@ from lungrisk.common.metrics import (
     calibration_slope_intercept,
     evaluate_binary,
     plot_calibration,
+    sensitivity_at_specificity,
+    sensitivity_specificity,
 )
 
 
@@ -175,3 +177,98 @@ def test_calibration_handles_probabilities_of_0_and_1_and_reports_names():
     assert set(fit.to_dict()) == {"calibration_slope", "calibration_intercept"}
     with pytest.raises(ValueError):
         calibration_slope_intercept([0, 1], [0.5])
+
+
+# --- sensitivity at a fixed specificity --------------------------------------------------
+
+
+def brute_force_sensitivity(y, p, specificity):
+    """Highest sensitivity over all thresholds t (positive: p >= t) with spec >= target."""
+    best = 0.0
+    for t in [*np.unique(p), np.inf]:
+        called = p >= t
+        if (~called[y == 0]).mean() >= specificity:
+            best = max(best, called[y == 1].mean())
+    return best
+
+
+def test_sensitivity_at_specificity_worked_example():
+    y = np.array([0] * 10 + [1] * 10)
+    neg = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95]
+    pos = [0.3, 0.5, 0.6, 0.7, 0.8, 0.92, 0.96, 0.97, 0.98, 0.99]
+    p = np.array(neg + pos)
+    point = sensitivity_at_specificity(y, p, specificity=0.9, seed=0, n_bootstrap=200)
+    # p >= 0.92: 5 of 10 malignant called, 1 of 10 benign (0.95) -> specificity 0.9.
+    assert (point.sensitivity, point.specificity, point.threshold) == (0.5, 0.9, 0.92)
+    assert sensitivity_specificity(y, p, point.threshold) == (0.5, 0.9)
+    assert point.sensitivity_ci_low <= point.sensitivity <= point.sensitivity_ci_high
+    assert point.to_dict()["specificity_target"] == 0.9
+
+
+@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize("specificity", [0.5, 0.9, 0.95])
+def test_sensitivity_at_specificity_matches_brute_force(seed, specificity):
+    rng = np.random.default_rng(seed)
+    y = (rng.random(60) < 0.4).astype(int)
+    y[:2] = [0, 1]
+    p = np.round(np.clip(0.4 * y + rng.normal(0.3, 0.2, 60), 0, 1), 2)  # with ties
+    point = sensitivity_at_specificity(y, p, specificity=specificity, seed=0, n_bootstrap=20)
+    assert point.sensitivity == pytest.approx(brute_force_sensitivity(y, p, specificity))
+    assert point.specificity >= specificity
+    sens, spec = sensitivity_specificity(y, p, point.threshold)
+    assert (sens, spec) == pytest.approx((point.sensitivity, point.specificity))
+
+
+def test_sensitivity_at_specificity_is_seeded_and_resamples_patients(scores):
+    y, p = scores
+    kwargs = {"specificity": 0.9, "n_bootstrap": 300}
+    a = sensitivity_at_specificity(y, p, seed=1, **kwargs)
+    assert a == sensitivity_at_specificity(y, p, seed=1, **kwargs)
+    assert 0 <= a.sensitivity_ci_low <= a.sensitivity <= a.sensitivity_ci_high <= 1
+    # Each patient twice: the patient bootstrap matches the bootstrap of the single rows.
+    y2, p2, groups = np.repeat(y, 2), np.repeat(p, 2), np.repeat(np.arange(len(y)), 2)
+    b = sensitivity_at_specificity(y2, p2, seed=1, groups=groups, **kwargs)
+    assert b.sensitivity == a.sensitivity
+    assert (b.sensitivity_ci_low, b.sensitivity_ci_high) == pytest.approx(
+        (a.sensitivity_ci_low, a.sensitivity_ci_high), abs=0.05
+    )
+
+
+def test_perfect_classifier_has_full_sensitivity_at_any_specificity():
+    y, p = np.array([0, 0, 0, 1, 1]), np.array([0.1, 0.2, 0.3, 0.8, 0.9])
+    point = sensitivity_at_specificity(y, p, specificity=0.99, seed=0, n_bootstrap=50)
+    assert (point.sensitivity, point.specificity, point.threshold) == (1.0, 1.0, 0.8)
+
+
+def test_operating_point_inputs_are_not_mutated(scores):
+    y, p = scores
+    y0, p0 = y.copy(), p.copy()
+    sensitivity_at_specificity(y, p, specificity=0.9, seed=0, n_bootstrap=20)
+    sensitivity_specificity(y, p, 0.5)
+    np.testing.assert_array_equal(y, y0)
+    np.testing.assert_array_equal(p, p0)
+
+
+@pytest.mark.parametrize("specificity", [0.0, 1.0, 1.5, -0.1])
+def test_specificity_target_must_be_inside_0_1(scores, specificity):
+    y, p = scores
+    with pytest.raises(ValueError, match="specificity"):
+        sensitivity_at_specificity(y, p, specificity=specificity, seed=0)
+
+
+@pytest.mark.parametrize(
+    ("y", "p"),
+    [([0, 1, 1], [0.1, np.nan, 0.3]), ([1, 1, 1], [0.1, 0.2, 0.3]), ([], [])],
+)
+def test_operating_point_rejects_bad_inputs(y, p):
+    with pytest.raises(ValueError):
+        sensitivity_at_specificity(y, p, specificity=0.9, seed=0)
+
+
+def test_sensitivity_specificity_at_a_threshold():
+    y, p = [0, 0, 1, 1], [0.2, 0.6, 0.6, 0.9]
+    assert sensitivity_specificity(y, p, 0.6) == (1.0, 0.5)  # p >= threshold is positive
+    assert sensitivity_specificity(y, p, 0.61) == (0.5, 1.0)
+    assert sensitivity_specificity(y, p, np.inf) == (0.0, 1.0)
+    with pytest.raises(ValueError, match="NaN"):
+        sensitivity_specificity(y, p, np.nan)

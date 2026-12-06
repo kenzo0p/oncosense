@@ -55,7 +55,7 @@ from lungrisk.common.seeds import set_global_seed
 from lungrisk.common.tracking import start_run
 from lungrisk.ct.cohort import VOLUME_COL
 from lungrisk.ct.data import CTVolumeDataset, load_processed_manifest
-from lungrisk.ct.model import build_ct_model
+from lungrisk.ct.models import build_ct_model
 from lungrisk.ct.train import predict, resolve_device
 from lungrisk.explain.runs import LATEST, explanations_dir, resolve_stage_run
 

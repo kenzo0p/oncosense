@@ -80,9 +80,10 @@ def test_stage2_modules_do_not_import_xgboost():
     proc = run(
         """
         import sys, torch
-        import lungrisk, lungrisk.ct.cohort, lungrisk.ct.data, lungrisk.ct.model, lungrisk.ct.train
+        import lungrisk, lungrisk.ct.cohort, lungrisk.ct.data, lungrisk.ct.models, lungrisk.ct.train
         import lungrisk.ct.dataset, lungrisk.ct.preprocess, lungrisk.ct.cache
-        from lungrisk.ct.model import build_ct_model
+        import lungrisk.clinical.evaluate  # the nodule trainer's metrics
+        from lungrisk.ct.models import build_ct_model
         model = build_ct_model({"architecture": "resnet10"})
         model(torch.rand(2, 1, 16, 16, 16)).sum().backward()  # multi-threaded torch works
         assert "xgboost" not in sys.modules, "Stage 2 must not load xgboost"
@@ -150,7 +151,7 @@ def test_stage4_saliency_modules_do_not_import_xgboost_or_shap():
         """
         import sys, torch
         import lungrisk.explain.saliency as s
-        from lungrisk.ct.model import build_ct_model
+        from lungrisk.ct.models import build_ct_model
         cam = s.GradCam(build_ct_model({"architecture": "resnet10"}), "layer3")
         cam(torch.rand(2, 1, 32, 32, 32))  # multi-threaded torch works
         assert "xgboost" not in sys.modules, "Stage 4 Grad-CAM must not load xgboost"

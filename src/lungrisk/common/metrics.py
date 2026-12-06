@@ -229,6 +229,91 @@ def evaluate_binary(
 
 
 @dataclass(frozen=True)
+class OperatingPoint:
+    """Sensitivity at a target specificity on the empirical ROC curve, with a bootstrap CI.
+
+    ``threshold``: predictions ``>= threshold`` count as positive at this point; reuse it
+    on other patients only if it was chosen on training-side patients (CLAUDE.md rule 1).
+    """
+
+    specificity_target: float
+    sensitivity: float
+    specificity: float  # achieved (>= target)
+    threshold: float
+    sensitivity_ci_low: float
+    sensitivity_ci_high: float
+    ci_level: float
+    n_bootstrap_valid: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def _check_target(specificity: float) -> None:
+    if not 0 < specificity < 1:
+        raise ValueError("specificity must be in (0, 1)")
+
+
+def _roc_point(y: np.ndarray, p: np.ndarray, specificity: float) -> tuple[float, float, float]:
+    """(sensitivity, achieved specificity, threshold): the highest sensitivity among the
+    ROC points with specificity >= ``specificity``; of equal ones, the most specific."""
+    from sklearn.metrics import roc_curve
+
+    fpr, tpr, thresholds = roc_curve(y, p, drop_intermediate=False)
+    ok = np.flatnonzero(1.0 - fpr >= specificity - 1e-12)  # includes (fpr 0, threshold inf)
+    i = ok[np.argmax(tpr[ok])]  # first maximum: the lowest fpr with that sensitivity
+    return float(tpr[i]), float(1.0 - fpr[i]), float(thresholds[i])
+
+
+def sensitivity_at_specificity(
+    y_true: ArrayLike,
+    y_prob: ArrayLike,
+    *,
+    specificity: float,
+    seed: int,
+    n_bootstrap: int = 2000,
+    ci_level: float = 0.95,
+    groups: ArrayLike | None = None,
+) -> OperatingPoint:
+    """Sensitivity at ``specificity`` read off the ROC curve of these predictions, with a
+    percentile bootstrap CI (patients resampled when ``groups`` is given).
+
+    The threshold is chosen on the same rows it is scored on (a property of the ROC
+    curve, like AUC). For a threshold applied to new patients, take ``threshold`` from
+    validation patients and score with :func:`sensitivity_specificity`.
+    """
+    _check_target(specificity)
+    y, p = _validate_binary_inputs(y_true, y_prob)
+    sens, spec, threshold = _roc_point(y, p, specificity)
+    values = [
+        _roc_point(y[idx], p[idx], specificity)[0]
+        for idx in _bootstrap_draws(y, seed, n_bootstrap, ci_level, groups)
+    ]
+    low, high = _percentile_ci(values, n_bootstrap, ci_level)
+    return OperatingPoint(
+        specificity_target=specificity,
+        sensitivity=sens,
+        specificity=spec,
+        threshold=threshold,
+        sensitivity_ci_low=low,
+        sensitivity_ci_high=high,
+        ci_level=ci_level,
+        n_bootstrap_valid=len(values),
+    )
+
+
+def sensitivity_specificity(
+    y_true: ArrayLike, y_prob: ArrayLike, threshold: float
+) -> tuple[float, float]:
+    """(sensitivity, specificity) when predictions ``>= threshold`` are called positive."""
+    y, p = _validate_binary_inputs(y_true, y_prob)
+    if np.isnan(threshold):
+        raise ValueError("threshold is NaN")
+    called = p >= threshold
+    return float(called[y == 1].mean()), float((~called[y == 0]).mean())
+
+
+@dataclass(frozen=True)
 class CalibrationFit:
     slope: float  # 1 = ideal; < 1: predictions too extreme
     intercept: float  # calibration-in-the-large; 0 = ideal; < 0: risks over-estimated
