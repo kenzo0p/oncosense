@@ -78,6 +78,26 @@ with start_run(cfg) as run:  # seeds RNGs; saves config.yaml and env.json to rep
     # -> metrics.json (AUC + 95% bootstrap CI, Brier) and figures/calibration_test.png
 ```
 
+## Stage 1: clinical model
+
+`lungrisk.clinical` trains a tabular risk model from one row per patient.
+
+1. Put the table at `data/raw/clinical.csv` (or `.parquet`) with a patient ID column, a 0/1
+   label column and the feature columns.
+2. List the feature columns in `configs/clinical.yaml` (`features.numeric`,
+   `features.categorical`; optionally `pack_years_from` to derive pack-years).
+3. `make train-clinical`
+
+What it does: splits patients once into train/test (stratified), runs patient-grouped
+5-fold CV inside train (`cv_oof` metrics, for model choices), refits on all training
+patients and scores the test patients once (`test` metrics). Preprocessing (median
+imputation with missing indicators, scaling, one-hot) is fitted inside each fold.
+Models: `logistic_regression` (default) or `xgboost`. Outputs:
+
+- `reports/runs/<timestamp>_clinical_baseline/`: `metrics.json` (AUC + 95% CI, Brier),
+  `figures/calibration_{cv_oof,test}.png`, `config.yaml`, `artifacts.json`, `run.log`
+- `models/<same run name>/model.joblib` (gitignored)
+
 ## Data
 
 Put datasets under `data/raw/` and write derived files to `data/processed/`. Nothing in

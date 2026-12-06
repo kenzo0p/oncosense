@@ -43,6 +43,7 @@ make lint      # ruff check + ruff format --check
 make format    # auto-fix and reformat
 make test      # pytest
 make check     # lint + test (run before every commit)
+make train-clinical  # Stage 1: CV + held-out test, writes reports/runs/...
 make api       # uvicorn api.main:app --reload
 make app       # streamlit run app/streamlit_app.py
 ```

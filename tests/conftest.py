@@ -32,3 +32,45 @@ def scores() -> tuple[np.ndarray, np.ndarray]:
     y = (rng.random(400) < 0.3).astype(int)
     logits = 1.5 * y + rng.normal(size=400) - 0.5
     return y, 1 / (1 + np.exp(-logits))
+
+
+@pytest.fixture
+def clinical_df() -> pd.DataFrame:
+    """Synthetic one-row-per-patient clinical table for pipeline tests.
+
+    Column names are deliberately generic: the effect sizes are arbitrary and carry no
+    medical meaning. ``num_signal`` drives the label; ``num_noise`` does not.
+    """
+    rng = np.random.default_rng(42)
+    n = 300
+    signal = rng.normal(size=n)
+    logits = 1.5 * signal - 1.0
+    df = pd.DataFrame(
+        {
+            "patient_id": [f"S{i:04d}" for i in range(n)],
+            "label": (rng.random(n) < 1 / (1 + np.exp(-logits))).astype(int),
+            "num_signal": signal,
+            "num_noise": rng.normal(size=n),
+            "cat_a": rng.choice(["x", "y", "z"], size=n),
+        }
+    )
+    df.loc[rng.choice(n, 20, replace=False), "num_noise"] = np.nan  # some missingness
+    df.loc[rng.choice(n, 10, replace=False), "cat_a"] = np.nan
+    return df
+
+
+@pytest.fixture
+def clinical_cfg(tmp_path) -> dict:
+    """Minimal Stage 1 config writing runs/models into tmp_path."""
+    return {
+        "seed": 7,
+        "run_name": "clinical_test",
+        "paths": {"reports_dir": str(tmp_path / "reports"), "models_dir": str(tmp_path / "models")},
+        "data": {"patient_col": "patient_id", "label_col": "label"},
+        "split": {"test_size": 0.25, "stratify": True},
+        "cv": {"n_splits": 3},
+        "evaluation": {"n_bootstrap": 200, "ci_level": 0.95, "calibration_bins": 5},
+        "features": {"numeric": ["num_signal", "num_noise"], "categorical": ["cat_a"]},
+        "preprocess": {"missing_indicator": True},
+        "model": {"type": "logistic_regression", "params": {}},
+    }

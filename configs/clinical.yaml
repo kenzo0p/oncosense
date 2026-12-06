@@ -1,11 +1,31 @@
 # Stage 1: clinical / tabular risk model
+#   make train-clinical   (= python -m lungrisk.clinical.train --config configs/clinical.yaml)
 extends: base.yaml
 run_name: clinical_baseline
 
+data:
+  # One row per patient: data.patient_col, data.label_col (0/1) and the feature columns.
+  clinical_path: data/raw/clinical.csv
+
 features:
-  numeric: [] # e.g. age, pack_years; fill once the dataset is chosen
-  categorical: [] # e.g. sex, smoking_status
+  # Column names from the chosen dataset. Left empty until the dataset is chosen;
+  # training refuses to run without features.
+  numeric: []
+  categorical: []
+  # Optional: derive a "pack_years" column (USPSTF 2021 definition, see
+  # lungrisk/clinical/transforms.py), then list pack_years under numeric. Example:
+  #   pack_years_from: {cigarettes_per_day: cigs_per_day, years_smoked: smoking_years}
+  pack_years_from: null
+
+preprocess:
+  missing_indicator: true # add a 0/1 "was missing" column per numeric feature
+
+cv:
+  n_splits: 5 # patient-grouped, stratified folds within the training patients
 
 model:
   type: logistic_regression # logistic_regression | xgboost
-  params: {}
+  params: {} # passed to the estimator; random_state always comes from `seed`
+  # xgboost example:
+  #   type: xgboost
+  #   params: {n_estimators: 300, max_depth: 3, learning_rate: 0.05}
