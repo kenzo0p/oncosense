@@ -81,6 +81,7 @@ def test_stage2_modules_do_not_import_xgboost():
         """
         import sys, torch
         import lungrisk, lungrisk.ct.cohort, lungrisk.ct.data, lungrisk.ct.model, lungrisk.ct.train
+        import lungrisk.ct.dataset, lungrisk.ct.preprocess, lungrisk.ct.cache
         from lungrisk.ct.model import build_ct_model
         model = build_ct_model({"architecture": "resnet10"})
         model(torch.rand(2, 1, 16, 16, 16)).sum().backward()  # multi-threaded torch works

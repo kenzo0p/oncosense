@@ -17,17 +17,10 @@ from torch.utils.data import Dataset
 
 from lungrisk.common.tables import read_table
 from lungrisk.common.validation import check_patient_table
+from lungrisk.ct.cache import volume_settings
 from lungrisk.ct.cohort import PROCESSED_MANIFEST, SETTINGS_FILE, VOLUME_COL
 
 Augment = Callable[[np.ndarray, np.random.Generator], np.ndarray]
-
-# Settings that do not change the cached volumes (safe to differ from the cache).
-_NON_VOLUME_SETTINGS = {"force_cpu"}
-
-
-def _comparable(pcfg: dict[str, Any]) -> dict[str, Any]:
-    roundtrip = yaml.safe_load(yaml.safe_dump(pcfg))  # tuples -> lists, etc.
-    return {k: v for k, v in roundtrip.items() if k not in _NON_VOLUME_SETTINGS}
 
 
 def load_processed_manifest(cfg: dict[str, Any]) -> pd.DataFrame:
@@ -38,8 +31,8 @@ def load_processed_manifest(cfg: dict[str, Any]) -> pd.DataFrame:
     if not manifest_path.is_file() or not settings_path.is_file():
         raise FileNotFoundError(f"No preprocessed CT cache in {out_dir}; run `make preprocess-ct`")
 
-    cached = _comparable(yaml.safe_load(settings_path.read_text(encoding="utf-8")) or {})
-    wanted = _comparable(cfg["preprocess"])
+    cached = volume_settings(yaml.safe_load(settings_path.read_text(encoding="utf-8")) or {})
+    wanted = volume_settings(cfg["preprocess"])
     if cached != wanted:
         changed = sorted(k for k in cached.keys() | wanted.keys() if cached.get(k) != wanted.get(k))
         raise ValueError(

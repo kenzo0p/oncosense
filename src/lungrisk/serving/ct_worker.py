@@ -5,9 +5,9 @@ holds the clinical and fusion models (xgboost, shap), never loads torch: see CLA
 Never import this module in the API process.
 
 An uploaded scan is prepared exactly as the run's training data was
-(:func:`lungrisk.ct.cohort.preprocess_scan` with the run's saved ``preprocess``
-settings, including the lungmask segmentation if it was used) and scored by the run's
-weights.
+(:func:`lungrisk.ct.preprocess.preprocess_ct` with the run's saved ``preprocess``
+settings, including the lung segmentation and its fallback if they were used) and
+scored by the run's weights. Nothing about the upload is cached.
 
 Protocol (:func:`serve`): the parent sends ``(command, args)`` and gets back
 ``("ok", result)`` or ``("error", kind, message)``; ``kind`` is ``"scan"`` when the file
@@ -43,8 +43,8 @@ def init_worker(
     import torch
 
     from lungrisk.common.seeds import set_global_seed
-    from lungrisk.ct.cohort import check_preprocess_config
     from lungrisk.ct.model import build_ct_model
+    from lungrisk.ct.preprocess import check_preprocess_config, make_segmenter
     from lungrisk.ct.train import resolve_device
 
     check_preprocess_config(preprocess_cfg)
@@ -52,16 +52,13 @@ def init_worker(
     dev = resolve_device(device)
     model = build_ct_model(model_cfg)
     model.load_state_dict(torch.load(weights_path, map_location="cpu", weights_only=True))
-    segmenter = None
-    if preprocess_cfg.get("lung_mask", True):
-        from lungrisk.ct.segment import make_lung_segmenter
-
-        segmenter = make_lung_segmenter(
-            model=preprocess_cfg.get("lungmask_model", "R231"),
-            force_cpu=preprocess_cfg.get("force_cpu", False),
-        )
+    segmenter, unavailable = make_segmenter(preprocess_cfg)
     _state.update(
-        model=model.to(dev).eval(), device=dev, preprocess=preprocess_cfg, segmenter=segmenter
+        model=model.to(dev).eval(),
+        device=dev,
+        preprocess=preprocess_cfg,
+        segmenter=segmenter,
+        unavailable=unavailable,
     )
     return {"device": str(dev)}
 
@@ -80,8 +77,8 @@ def _score(volume: np.ndarray) -> float:
 
 def predict_scan(path: str) -> dict[str, float]:
     """Read a scan (file or single-series DICOM folder), prepare it, return its probability."""
-    from lungrisk.ct.cohort import preprocess_scan
     from lungrisk.ct.io import read_ct
+    from lungrisk.ct.preprocess import preprocess_ct
 
     try:
         image = read_ct(path)
@@ -93,7 +90,12 @@ def predict_scan(path: str) -> dict[str, float]:
             f"with {image.GetNumberOfComponentsPerPixel()} channel(s)"
         )
     try:
-        volume = preprocess_scan(image, _state["preprocess"], segmenter=_state["segmenter"])
+        volume = preprocess_ct(
+            image,
+            _state["preprocess"],
+            segmenter=_state["segmenter"],
+            unavailable=_state["unavailable"],
+        ).network_input
     except Exception as exc:
         raise ScanError(f"Could not prepare the scan: {type(exc).__name__}: {exc}") from exc
     return {"probability": _score(volume)}

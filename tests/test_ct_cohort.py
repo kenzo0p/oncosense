@@ -10,8 +10,8 @@ from lungrisk.ct.cohort import (
     SETTINGS_FILE,
     check_preprocess_config,
     preprocess_cohort,
-    preprocess_scan,
 )
+from lungrisk.ct.preprocess import preprocess_scan
 
 # Arbitrary window for synthetic test scans only; not a recommendation for real data.
 TEST_WINDOW = [-1000, 400]
@@ -137,7 +137,9 @@ def test_preprocess_cohort_writes_cache_and_records_failures(tmp_path):
 
     out = tmp_path / "processed"
     assert processed["patient_id"].tolist() == ["P0", "P1", "P2"]
-    assert pd.read_csv(out / PROCESSED_MANIFEST).shape == (3, 3)
+    manifest = pd.read_csv(out / PROCESSED_MANIFEST)
+    assert list(manifest.columns) == ["patient_id", "label", "volume_path", "key"]
+    assert len(manifest) == 3 and manifest["key"].is_unique
     failures = pd.read_csv(out / FAILURES_FILE)
     assert failures["patient_id"].tolist() == ["P9"]
     assert "FileNotFoundError" in failures["error"].iloc[0]

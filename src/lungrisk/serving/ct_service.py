@@ -327,6 +327,8 @@ class CTModel:
             },
             "preprocess": {
                 "lung_mask": p.get("lung_mask", True),
+                "lung_mask_method": p.get("lung_mask_method", "lungmask"),
+                "lung_mask_fallback": p.get("lung_mask_fallback"),
                 "hu_window": p.get("hu_window"),
                 "target_spacing_mm": p.get("target_spacing_mm"),
                 "output_shape": p.get("output_shape"),

@@ -13,5 +13,9 @@ Notebooks here:
 - `01_data_audit.ipynb`: audit of the LUNA16 / LUNA25 / NLST files under `data/raw/`
   (see the README, "Data audit"). `tests/test_data_audit_notebook.py` runs its cells on
   synthetic data, so a broken cell fails `make test`.
+- `02_ct_preprocessing.ipynb`: three scans of a CT cache (`make preprocess-ct-folder`)
+  with their lung masks outlined, the sidecars, and coordinate mapping (LUNA16 nodules
+  with `LUNGRISK_CT_ANNOTATIONS`). Cache folder: `LUNGRISK_CT_CACHE`. Its figures show
+  scans. `tests/test_ct_preprocessing_notebook.py` runs it on synthetic phantoms.
 
 Jupyter is not in the base install: `.venv/bin/python -m pip install -e ".[notebooks]"`.

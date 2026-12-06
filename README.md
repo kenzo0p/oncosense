@@ -9,7 +9,7 @@ BE project. This repository starts with the **lung cancer** module (`lungrisk`).
 | Stage | Package | What it does |
 |---|---|---|
 | 1 | `lungrisk.clinical` | Tabular risk model from clinical data (age, smoking history, ...) |
-| 2 | `lungrisk.ct` | CT pipeline: load (SimpleITK), lung mask (lungmask), preprocess, 3D model (MONAI/PyTorch) |
+| 2 | `lungrisk.ct` | CT pipeline: load (SimpleITK), lung mask (lungmask, threshold fallback), preprocess and cache, 3D model (MONAI/PyTorch) |
 | 3 | `lungrisk.fusion` | Late fusion: stack the clinical and CT predictions per patient |
 | 4 | `lungrisk.explain` | Explanations: SHAP for the clinical and fusion models, Grad-CAM for CT |
 | - | `lungrisk.common` | Config, logging, metrics, seeds, patient-level splits, run tracking |
@@ -88,7 +88,8 @@ make split
 ```
 
 It reads every cohort table the stage configs point at (`data.clinical_path`,
-`data.ct_manifest`), and on the first run makes a stratified split of all patients
+`data.ct_manifest`, and `data.nodule_patients`: the patients of the nodule patches), and
+on the first run makes a stratified split of all patients
 (`split.test_size`, 15%, `seed`). Configs that name another `split.file` get their own
 file (the synthetic Stage 1 cohort uses `data/processed/splits_synthetic.csv`).
 Running it again only assigns patients that are new; nobody already assigned ever moves.
@@ -205,12 +206,13 @@ per patient to a lung cancer probability.
 
 1. Create `data/raw/ct_manifest.csv`: one row per patient with the patient ID, a 0/1 label
    and `ct_path` (a scan file or a folder holding one DICOM series).
-2. Set `preprocess.hu_window` in `configs/ct.yaml` from a published protocol, and cite it.
-   Preprocessing refuses to run until it is set.
-3. `make preprocess-ct` (once per preprocessing setting): lung mask with lungmask
-   (downloads its weights on first use), resample, crop to the lungs, window, pad to a
-   cube and resize. Volumes are cached in `data/processed/ct/`; failed scans are listed in
-   `failures.csv` there.
+2. `preprocess.hu_window` in `configs/ct.yaml` is [-1000, 400], the project owner's
+   setting (2026-12-06). No published protocol is cited for it yet: add one there
+   (CLAUDE.md rule 4) before reporting results.
+3. `make preprocess-ct` (once per preprocessing setting; `CT_WORKERS=4` for 4 processes):
+   the pipeline of "CT preprocessing" below on every manifest scan, cached in
+   `data/processed/ct/` (`manifest.csv` points at the network inputs). Failed scans are
+   listed in `failures.csv` there; re-running skips the scans already cached.
 4. `make split` (if the CT manifest added patients), then `make train-ct`: train/test from
    the shared split, validation patients carved out of the training patients,
    training with early stopping on validation loss, then one evaluation on the test
@@ -223,6 +225,116 @@ Outputs: `reports/runs/<timestamp>_ct_baseline/` (`metrics.json` with AUC + 95% 
 Brier for `val`, `test` and with CV `cv_oof`, calibration plots, `history.json`,
 `artifacts.json`), `models/<run>/model.pt` and per-patient probabilities in
 `data/processed/predictions/<run>_ct.csv` (both gitignored).
+
+### CT preprocessing
+
+`lungrisk.ct.preprocess`, settings in `preprocess` of `configs/ct.yaml`. Per scan:
+
+1. **De-identification.** All image metadata (DICOM tags, `.mha` / `.nrrd` header keys) is
+   dropped first; only voxels, origin, spacing and direction go on. For DICOM input the
+   identifying patient attributes of the header (name, ID, birth date, accession number,
+   ...; DICOM PS3.15 Annex E) are also checked against the sidecar and the file names, and
+   the scan is refused if one of them appears. Cache file names are a hash of the scan's
+   path.
+2. **Lung mask** on the original grid with lungmask, model R231 (Hofmanninger et al., Eur
+   Radiol Exp 2020; downloads its weights on first use). If lungmask cannot be loaded,
+   fails or finds no lung, the threshold + connected-components fallback runs
+   (`lung_mask_fallback: threshold`; after Hu et al., IEEE TMI 2001; `ct/segment.py`).
+   The fallback keeps the trachea and main bronchi and can take in bowel gas that touches
+   the lungs. The sidecar records which method made each mask, and why the fallback ran.
+3. **Resample** to 1 × 1 × 1 mm (`target_spacing_mm`): linear for the image, nearest
+   neighbour for the mask.
+4. **Crop** to the lung bounding box plus 10 mm on every side (`crop_margin_mm`).
+5. **Window**: clip to `hu_window` and scale to [0, 1].
+6. **Network input**: pad to a cube and resize to `output_shape`.
+
+For any folder of scans (`.mhd`, `.mha`, `.nii(.gz)`, `.nrrd`, or one DICOM series per
+sub-folder):
+
+```bash
+make preprocess-ct-folder CT_INPUT=data/raw/luna16 CT_OUTPUT=data/processed/ct_cache CT_WORKERS=4
+```
+
+Scans already cached with the same settings are skipped, so an interrupted run resumes
+(`python -m lungrisk.ct.preprocess ... --force` redoes them, `--limit N` takes the first N).
+Under `CT_OUTPUT`: `scans/<key>.npy` (the cropped volume, float16 by `cache_dtype`),
+`<key>_mask.npy`, `<key>_input.npy` (network input) and `<key>.json`, the sidecar: geometry
+(origin, spacing, direction, size) of the original scan, of the resampled grid and of the
+cropped volume, the crop offset, the HU window, the segmentation method and the
+network-input padding. `index.csv` maps scan IDs (file names) to keys and `failures.csv`
+lists failed scans with the error. Keys are hashes of absolute paths: moving the data
+re-processes it. Disk use is roughly 40 to 80 MB per LUNA16 scan (an estimate; it depends
+on the lung size), so check free space before a full run.
+
+Coordinates map both ways through the sidecar (world mm, cached volume, original scan,
+network input), with `lungrisk.common.coordinates.ImageGeometry`:
+
+```python
+from lungrisk.ct.cache import CachedScan
+
+scan = CachedScan.load("data/processed/ct_cache", key)
+idx = scan.world_to_index([x_mm, y_mm, z_mm])  # e.g. a LUNA16 nodule centre -> (x, y, z)
+scan.index_to_original(idx), scan.index_to_network(idx), scan.index_to_world(idx)
+```
+
+`notebooks/02_ct_preprocessing.ipynb` shows three cached scans with the lung mask
+outlined (axial, coronal, sagittal, and the network input) and, with
+`LUNGRISK_CT_ANNOTATIONS=<annotations.csv>`, maps their LUNA16 nodules into the cached
+volumes. `tests/test_ct_preprocessing_notebook.py` runs it on synthetic phantoms. Its
+figures show scans: clear all outputs before committing.
+
+### Nodule patches (LUNA25 malignancy, LUNA16 candidates)
+
+`lungrisk.ct.dataset`, settings in `configs/nodules.yaml`. For a nodule-level malignancy
+model (LUNA25, `label` 1 = malignant) and a later false-positive filter (LUNA16
+`candidates_V2.csv`, nodule vs not):
+
+```bash
+make patches   # patient table -> make split -> splits.json, patches, class counts
+```
+
+- **Patches**: 64 x 64 x 64 mm at 1 mm, resampled from the original scans around each
+  LUNA25 annotation and each kept LUNA16 candidate, aligned with the patient axes,
+  windowed like the CT pipeline (`patches.hu_window`, same caveat as above) and saved as
+  `data/processed/patches/patches/<patch_id>.npy` (float16, about 0.5 MB each). All
+  class-1 candidates are kept; class-0 candidates are a seeded sample of
+  `luna16_negatives_per_scan` (10) per scan, as `candidates_V2.csv` has about 750 000.
+  They come from the original scans because the lung crop of the CT cache cuts through
+  the surroundings of nodules near the chest wall.
+- **Patients**: LUNA16 has no patient IDs, so `patches.luna16_patient_map` must map every
+  `seriesuid` to its LIDC-IDRI patient (for example the `metadata.csv` of a TCIA
+  LIDC-IDRI download; check the column names). Without it, set `patches.luna16: false`.
+  LUNA25 `PatientID` is used as is. LUNA25 comes from NLST, so check that these IDs match
+  the NLST IDs of any NLST clinical data before both are in the split. If the two tables
+  give a patient different labels, `make split` refuses until that is resolved.
+- **Splits**: by patient, never by nodule. Train/test come from the shared split (the
+  patients join it through `data.nodule_patients`); validation is 15% of the training
+  patients (`split.val_size`), stratified on dataset and label. The result is
+  `data/processed/splits.json` (`train`, `val`, `test` patient IDs, gitignored); loading
+  it checks that no patient is in two splits and that it agrees with the shared split.
+- **Class counts** per dataset and split (patients, patches, label 0 / 1) are printed and
+  saved to `reports/runs/<timestamp>_nodule_patches/metrics.json`. Patches that could not
+  be made (missing scan, centre outside the scan) are in `patch_failures.csv`.
+
+Datasets for training (MONAI transforms; torch and MONAI are imported on first use):
+
+```python
+from lungrisk.common.config import load_config
+from lungrisk.ct.dataset import nodule_datasets
+
+cfg = load_config("configs/nodules.yaml")
+data = nodule_datasets(cfg, "luna25")  # {"train", "val", "test"}, 3D
+data2d = nodule_datasets(cfg, "luna25", dims=2)  # 3 central orthogonal slices
+item = data["train"][0]  # {"image": (1, 48, 48, 48), "label", "patient"}
+```
+
+Training items get random flips (z, y, x), random 90-degree rotations (axial plane by
+default, `augment.rotate90_planes`), an intensity shift of up to +-0.05 (then clipped to
+[0, 1]) and a random 48^3 crop; val and test the centre crop. The 2D version takes the
+axial, coronal and sagittal slices through the patch centre (to within 0.5 mm) after the
+same flips, rotations and shift, then crops them to 48 x 48 (3 channels). Augmentation is
+seeded by (seed, epoch, index): call `set_epoch` each epoch. Use `item["patient"]` as
+`groups` in `run.evaluate_binary`, since a patient can have several nodules.
 
 ## Stage 3: fusion model
 

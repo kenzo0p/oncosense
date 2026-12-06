@@ -1,0 +1,50 @@
+# Nodule patches: LUNA25 malignancy (label 1 = malignant) and LUNA16 candidates (nodule vs
+# not, for a later false-positive filter). Code: src/lungrisk/ct/dataset.py.
+#   make patches   # patient table -> make split -> splits.json + patches + class counts
+# Datasets: `datasets` in base.yaml.
+extends: base.yaml
+run_name: nodule_patches
+
+data:
+  # One row per patient (patient_col, label_col = any positive patch, dataset). Written
+  # by `make patches`; `make split` reads it, so these patients join the ONE shared
+  # train/test split (split.file) and never move once assigned.
+  nodule_patients: data/processed/patches/patients.csv
+  patches_dir: data/processed/patches # patches/<patch_id>.npy, patches.csv (gitignored)
+  splits_json: data/processed/splits.json # train / val / test patient IDs (gitignored)
+
+patches:
+  luna25: true
+  luna16: true
+  # LUNA16 has no patient IDs: a table mapping each seriesuid (the LIDC-IDRI
+  # SeriesInstanceUID) to its LIDC-IDRI patient, e.g. the metadata.csv of a TCIA
+  # LIDC-IDRI download. Check the column names of your file.
+  luna16_patient_map:
+    path: data/raw/luna16/lidc_idri_series.csv
+    series_col: Series UID
+    patient_col: Subject ID
+  # candidates_V2.csv has ~750 000 class-0 candidates: keep all class-1 candidates and a
+  # seeded sample of this many class-0 candidates per scan (null = all; ~0.5 MB each at
+  # 64^3 float16). Engineering choice.
+  luna16_negatives_per_scan: 10
+  size_mm: 64 # patch side; engineering choice (project setting)
+  spacing_mm: 1.0 # 64 mm / 1 mm = 64^3 voxels
+  # Same window as preprocess.hu_window in ct.yaml, with the same caveat: the project
+  # owner's setting (2026-12-06), NOT yet backed by a cited protocol; add the source
+  # before reporting results (CLAUDE.md rule 4). Changing it needs --force.
+  hu_window: [-1000, 400]
+  dtype: float16 # on disk; [0, 1] to ~5e-4
+
+split:
+  # Train/test always come from split.file. Validation: this share of the training
+  # patients, by patient, stratified on dataset and label.
+  val_size: 0.15
+
+augment: # training only, except the crop (val / test: centre crop)
+  crop: 48 # random 48^3 crop of the 64^3 patch (2D: 48 x 48 of each slice)
+  flip_axes: [0, 1, 2] # z, y, x; each flipped with flip_prob
+  flip_prob: 0.5
+  rotate90_planes: [[1, 2]] # axes of (z, y, x); [1, 2] = axial plane
+  rotate90_prob: 0.5 # per plane, then k = 1..3 quarter turns
+  intensity_shift: 0.05 # add U(-s, s) to the [0, 1] patch, then clip
+  intensity_prob: 0.5

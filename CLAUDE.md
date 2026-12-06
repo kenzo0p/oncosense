@@ -57,6 +57,8 @@ make split           # create / extend the shared train/test patient split (run 
 make train-clinical  # Stage 1: 3 models vs PLCOm2012, writes reports/stage1_metrics.csv
                      # (CLINICAL_CONFIG=configs/<copy of clinical_nlst.yaml> for real data)
 make preprocess-ct   # Stage 2: cache lung-masked, windowed, resized volumes
+make preprocess-ct-folder  # any scan folder: CT_INPUT=... CT_OUTPUT=... (CT_WORKERS=4)
+make patches         # LUNA25 / LUNA16 nodule patches, splits.json, class counts per split
 make train-ct        # Stage 2: train/val/test, writes reports/runs/...
 make train-fusion    # Stage 3: stack Stage 1 + 2 predictions, writes reports/runs/...
 make explain         # Stage 4: SHAP (clinical, fusion) + Grad-CAM (CT), two processes

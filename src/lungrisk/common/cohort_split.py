@@ -1,7 +1,7 @@
 """One patient-level train/test split, saved to a file and shared by every stage.
 
-    make split   # = python -m lungrisk.common.cohort_split
-                 #     --config configs/clinical.yaml --config configs/ct.yaml
+    make split   # = python -m lungrisk.common.cohort_split --config configs/clinical.yaml
+                 #     --config configs/ct.yaml --config configs/nodules.yaml
 
 Why: if each stage split its own cohort, a patient with clinical data and a CT scan could
 be a test patient in Stage 1 and a training patient in Stage 2. Stage 3 (fusion) would
@@ -10,7 +10,8 @@ the same split file (``split.file``, default ``data/processed/splits.csv``: giti
 since it holds patient IDs) with columns ``<patient_col>, split`` (``train`` / ``test``).
 
 * First run: stratified split (``split.test_size``, ``seed``) of the union of every
-  cohort table the configs point at (``data.clinical_path``, ``data.ct_manifest``).
+  cohort table the configs point at (``data.clinical_path``, ``data.ct_manifest``,
+  ``data.nodule_patients``: the patients of the nodule patches, ``lungrisk.ct.dataset``).
   Configs naming different split files (e.g. the synthetic Stage 1 cohort's own file)
   are split separately. A table whose ID / label columns have other names is read
   through ``data.columns`` (``{patient_col: <column>, label_col: <column>}``).
@@ -41,8 +42,9 @@ logger = get_logger(__name__)
 
 SPLIT_COL = "split"
 TRAIN, TEST = "train", "test"
-SOURCE_KEYS = ("clinical_path", "ct_manifest")  # data.* keys that point at cohort tables
-DEFAULT_CONFIGS = ("configs/clinical.yaml", "configs/ct.yaml")
+# data.* keys that point at cohort tables
+SOURCE_KEYS = ("clinical_path", "ct_manifest", "nodule_patients")
+DEFAULT_CONFIGS = ("configs/clinical.yaml", "configs/ct.yaml", "configs/nodules.yaml")
 
 
 def _hash_unit(seed: int, patient: str) -> float:
@@ -170,7 +172,7 @@ def collect_cohort(configs: list[dict[str, Any]]) -> pd.DataFrame:
             parts.append(part)
             logger.info("Cohort source %s: %d patients", key, len(table))
     if not parts:
-        raise FileNotFoundError("No cohort tables found (data.clinical_path / data.ct_manifest)")
+        raise FileNotFoundError(f"No cohort tables found (data.{' / data.'.join(SOURCE_KEYS)})")
 
     cohort = pd.concat(parts).drop_duplicates()
     n_labels = cohort.groupby(patient_col)[label_col].nunique()

@@ -6,8 +6,11 @@ sitk = pytest.importorskip("SimpleITK")
 from lungrisk.ct.io import read_ct, to_array  # noqa: E402
 from lungrisk.ct.preprocess import (  # noqa: E402
     HU_AIR,
+    check_preprocess_config,
     crop_to_mask,
+    cube_padding,
     fill_outside_mask,
+    margin_voxels,
     mask_bbox,
     pad_to_cube,
     resample_to_spacing,
@@ -153,3 +156,90 @@ def test_resize_volume_rejects_bad_input():
         resize_volume(np.zeros((4, 4)), (2, 2, 2))
     with pytest.raises(ValueError):
         resize_volume(np.zeros((4, 4, 4)), (2, 0, 2))
+
+
+# --- resampling to 1 mm, crop margins, settings -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("size", "spacing", "expected"),
+    [
+        ((100, 90, 40), (0.7, 0.7, 2.5), (70, 63, 100)),  # typical LDCT: thick slices
+        ((64, 64, 64), (1.0, 1.0, 1.0), (64, 64, 64)),  # already 1 mm
+        ((50, 50, 30), (0.66, 0.66, 1.25), (33, 33, 38)),  # 33.0, 33.0, 37.5 -> round
+        ((3, 3, 1), (0.2, 0.2, 0.2), (1, 1, 1)),  # never below one voxel
+    ],
+)
+def test_resample_to_1mm_shape(size, spacing, expected):
+    img = make_image(size=size, spacing=spacing)
+    image = resample_to_spacing(img, (1.0, 1.0, 1.0))
+    mask_img = sitk.GetImageFromArray(np.ones(size[::-1], dtype=np.uint8))
+    mask_img.CopyInformation(img)
+    mask = resample_to_spacing(mask_img, (1.0, 1.0, 1.0), interpolator="nearest", default_value=0)
+    assert image.GetSize() == expected and mask.GetSize() == expected
+    assert to_array(image).shape == expected[::-1]  # arrays are (z, y, x)
+    assert image.GetOrigin() == mask.GetOrigin() == img.GetOrigin()
+    assert img.GetSpacing() == spacing  # input not modified
+
+
+def test_resample_is_linear_for_images_and_nearest_for_masks():
+    arr = np.zeros((4, 4, 4), dtype=np.float32)
+    arr[:, :, 2:] = 100.0
+    img = sitk.GetImageFromArray(arr)
+    img.SetSpacing((2.0, 2.0, 2.0))
+    linear = to_array(resample_to_spacing(img, (1.0, 1.0, 1.0)))
+    assert ((linear > 0) & (linear < 100)).any()  # interpolated values at the edge
+    labels = sitk.GetImageFromArray((arr > 0).astype(np.uint8))
+    labels.SetSpacing((2.0, 2.0, 2.0))
+    nearest = resample_to_spacing(labels, (1.0, 1.0, 1.0), interpolator="nearest", default_value=0)
+    assert set(np.unique(to_array(nearest))) == {0, 1}
+    with pytest.raises(ValueError, match="interpolator"):
+        resample_to_spacing(img, (1.0, 1.0, 1.0), interpolator="cubic")
+    with pytest.raises(ValueError, match="positive"):
+        resample_to_spacing(img, (1.0, 0.0, 1.0))
+
+
+def test_mask_bbox_per_axis_margin():
+    mask = box_mask()  # box at z 2:5, y 3:9, x 4:6 in a (10, 12, 14) array
+    assert mask_bbox(mask, (0, 1, 2)) == (slice(2, 5), slice(2, 10), slice(2, 8))
+    with pytest.raises(ValueError, match="1 or 3"):
+        mask_bbox(mask, (1, 1))
+    with pytest.raises(ValueError, match=">= 0"):
+        mask_bbox(mask, (0, -1, 0))
+
+
+def test_cube_padding_matches_pad_to_cube():
+    assert cube_padding((3, 6, 5)) == [(1, 2), (0, 0), (0, 1)]
+    volume = np.ones((3, 6, 5))
+    padded = pad_to_cube(volume, 0.0)
+    (bz, _), (by, _), (bx, _) = cube_padding(volume.shape)
+    np.testing.assert_array_equal(padded[bz : bz + 3, by : by + 6, bx : bx + 5], volume)
+
+
+def test_margin_voxels_rounds_mm_up_per_axis():
+    # x 0.7 mm -> 15 voxels (10.5 mm), y 1 mm -> 10, z 2.5 mm -> 4; returned as (z, y, x)
+    assert margin_voxels({"crop_margin_mm": 10}, (0.7, 1.0, 2.5)) == (4, 10, 15)
+    assert margin_voxels({"crop_margin_mm": 0}, (1.0, 1.0, 1.0)) == (0, 0, 0)
+    assert margin_voxels({"crop_margin_vox": 3}, (0.7, 1.0, 2.5)) == (3, 3, 3)  # older runs
+    assert margin_voxels({}, (1.0, 1.0, 1.0)) == (0, 0, 0)
+
+
+BASE_PCFG = {"hu_window": [-1000, 400], "target_spacing_mm": [1, 1, 1], "output_shape": [8, 8, 8]}
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"crop_margin_mm": 10, "crop_margin_vox": 2}, "not both"),
+        ({"crop_margin_mm": -1}, ">= 0"),
+        ({"crop_margin_mm": None}, ">= 0"),
+        ({"lung_mask_method": "unet"}, "lung_mask_method"),
+        ({"lung_mask_fallback": "otsu"}, "lung_mask_fallback"),
+        ({"cache_dtype": "uint8"}, "cache_dtype"),
+        ({"target_spacing_mm": [1, 0, 1]}, "positive"),
+    ],
+)
+def test_check_preprocess_config_new_settings(change, match):
+    with pytest.raises(ValueError, match=match):
+        check_preprocess_config({**BASE_PCFG, **change})
+    assert check_preprocess_config(BASE_PCFG) == (-1000.0, 400.0)

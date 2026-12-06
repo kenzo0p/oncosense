@@ -1,6 +1,8 @@
 # Stage 2: CT imaging model (patient-level label, whole-lung 3D CNN)
 #   make preprocess-ct   # cache volumes (= python -m lungrisk.ct.cohort --config configs/ct.yaml)
 #   make train-ct        # train + evaluate (= python -m lungrisk.ct.train --config configs/ct.yaml)
+# Any folder of scans (e.g. LUNA16), same pipeline and settings:
+#   make preprocess-ct-folder CT_INPUT=data/raw/luna16 CT_OUTPUT=data/processed/ct_luna16
 extends: base.yaml
 run_name: ct_baseline
 
@@ -13,18 +15,28 @@ data:
   processed_dir: data/processed/ct # cached volumes + manifest (gitignored)
 
 preprocess:
-  # Changing anything here (except force_cpu) requires re-running `make preprocess-ct`;
-  # training refuses a cache made with different settings.
+  # Pipeline in src/lungrisk/ct/preprocess.py. Changing anything here (except force_cpu)
+  # re-processes cached scans on the next run; training refuses a cache made with
+  # different settings.
   #
-  # Intensity window in Hounsfield units. Deliberately left null: set it from a
-  # published preprocessing protocol and cite that source in a comment here.
-  hu_window: [null, null]
+  # Intensity window in Hounsfield units, scaled to [0, 1]. Low end: air, -1000 HU by the
+  # definition of the HU scale (see HU_AIR in ct/preprocess.py). The window [-1000, 400]
+  # is the project owner's setting (2026-12-06), NOT yet backed by a cited protocol:
+  # add the published source here before reporting results (CLAUDE.md rule 4).
+  hu_window: [-1000, 400]
   target_spacing_mm: [1.0, 1.0, 1.0] # x, y, z; engineering choice (isotropic resample)
-  lung_mask: true # lungmask (Hofmanninger et al., Eur Radiol Exp 2020)
+  lung_mask: true # segment the lungs and crop to them
+  # lungmask (Hofmanninger et al., Eur Radiol Exp 2020;4:50, doi:10.1186/s41747-020-00173-2)
+  # or threshold (Hu et al., IEEE Trans Med Imaging 2001, doi:10.1109/42.929615; see
+  # ct/segment.py). The fallback runs the threshold method when lungmask cannot be
+  # loaded, fails, or finds no lung; the sidecar records which method was used.
+  lung_mask_method: lungmask # lungmask | threshold
   lungmask_model: R231
+  lung_mask_fallback: threshold # threshold | null (null: such a scan fails)
   force_cpu: false
-  crop_margin_vox: 4 # margin around the lung bounding box, in resampled voxels
+  crop_margin_mm: 10 # around the lung bounding box, every side; project setting
   mask_outside_lungs: false # true: set voxels outside the lung mask to the window minimum
+  cache_dtype: float16 # cropped volume on disk; float16 keeps [0, 1] to ~5e-4 (< 1 HU)
   keep_aspect: true # pad the crop to a cube before resizing (no anatomical distortion)
   output_shape: [128, 128, 128] # z, y, x fed to the network; engineering choice
 

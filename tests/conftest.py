@@ -354,10 +354,12 @@ def write_dicom_series(
     *,
     series_uid: str = "1.2.826.0.1.3680043.2.1125.1.2",
     thickness: float | None = None,
+    extra_tags: dict | None = None,
 ) -> list:
     """Write a 3D SimpleITK image as a DICOM series, one CT slice per file, positioned
-    along z. Synthetic UIDs and no patient tags. ``thickness`` sets SliceThickness
-    (default: the z spacing). Several series may share ``folder``."""
+    along z. Synthetic UIDs and no patient tags unless ``extra_tags`` (``{"0010|0010":
+    ...}``, made-up values only) adds them. ``thickness`` sets SliceThickness (default:
+    the z spacing). Several series may share ``folder``."""
     import SimpleITK as sitk
 
     folder.mkdir(parents=True, exist_ok=True)
@@ -378,6 +380,7 @@ def write_dicom_series(
             "0020|0037": "1\\0\\0\\0\\1\\0",
             "0020|0032": "\\".join(f"{c:g}" for c in position),
             "0018|0050": f"{thickness:g}",
+            **(extra_tags or {}),
         }.items():
             sl.SetMetaData(tag, value)
         paths.append(folder / f"{stem}_{i:04d}.dcm")
@@ -518,3 +521,76 @@ def request_features(row: pd.Series, names) -> dict:
         else:
             out[name] = value.item() if isinstance(value, np.generic) else value
     return out
+
+
+# --- synthetic chest phantom (CT preprocessing tests) ----------------------------------
+
+# Arbitrary phantom intensities, chosen only to look CT-like; no clinical meaning.
+PHANTOM_HU = {"outside": -1000, "padding": -2000, "body": 40, "lung": -850, "nodule": 60}
+
+
+def make_chest_phantom(
+    *,
+    size_xyz=(64, 56, 36),
+    spacing=(0.8, 0.9, 2.5),
+    origin=(-25.0, -20.0, -60.0),
+    direction=(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0),
+    nodule_index_xyz=(20, 28, 18),
+    seed=0,
+):
+    """A synthetic CT-like image: a body cylinder with two lungs, air around it, padding
+    outside a circular field of view, small vessels in the lungs and one bright nodule.
+
+    Returns ``(image, info)``; ``info`` has the true lung mask (z, y, x), the nodule's
+    world centre and its original voxel index (x, y, z).
+    """
+    import SimpleITK as sitk
+
+    rng = np.random.default_rng(seed)
+    nx, ny, nz = size_xyz
+    z, y, x = np.meshgrid(np.arange(nz), np.arange(ny), np.arange(nx), indexing="ij")
+    cx, cy = (nx - 1) / 2, (ny - 1) / 2
+    arr = np.full((nz, ny, nx), PHANTOM_HU["outside"], dtype=np.float32)
+    fov = ((x - cx) / (nx / 2)) ** 2 + ((y - cy) / (ny / 2)) ** 2 > 1.0
+    arr[fov] = PHANTOM_HU["padding"]
+    body = ((x - cx) / (0.42 * nx)) ** 2 + ((y - cy) / (0.40 * ny)) ** 2 <= 1.0
+    arr[body] = PHANTOM_HU["body"]
+    lungs = np.zeros(arr.shape, dtype=bool)
+    for side in (-1, 1):
+        lx = cx + side * 0.18 * nx
+        lungs |= (
+            ((x - lx) / (0.13 * nx)) ** 2
+            + ((y - cy) / (0.27 * ny)) ** 2
+            + ((z - (nz - 1) / 2) / (0.36 * nz)) ** 2
+        ) <= 1.0
+    arr[lungs] = PHANTOM_HU["lung"]
+    vessels = lungs & (rng.random(arr.shape) < 0.01)
+    arr[vessels] = PHANTOM_HU["body"]
+    ix, iy, iz = nodule_index_xyz
+    nodule = (x - ix) ** 2 + (y - iy) ** 2 + ((z - iz) * spacing[2] / spacing[0]) ** 2 <= 9
+    arr[nodule] = PHANTOM_HU["nodule"]
+    arr += rng.normal(0, 5, arr.shape).astype(np.float32)
+
+    image = sitk.GetImageFromArray(np.rint(arr).astype(np.int16))
+    image.SetSpacing(spacing)
+    image.SetOrigin(origin)
+    image.SetDirection(direction)
+    world = image.TransformContinuousIndexToPhysicalPoint([float(v) for v in nodule_index_xyz])
+    return image, {
+        "lungs": lungs,
+        "nodule_world": np.asarray(world),
+        "nodule_index": nodule_index_xyz,
+    }
+
+
+def lungs_segmenter(image):
+    """Stands in for lungmask on phantoms: lung-like HU (below -500) inside the body."""
+    import SimpleITK as sitk
+    from scipy import ndimage
+
+    arr = sitk.GetArrayFromImage(image)
+    labels, _ = ndimage.label(arr < -500)
+    border = np.unique(
+        np.concatenate([labels[:, [0, -1], :].ravel(), labels[:, :, [0, -1]].ravel()])
+    )
+    return (~np.isin(labels, border) & (labels > 0)).astype(np.uint8)

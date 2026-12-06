@@ -3,8 +3,12 @@ PYTHON ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 # Stage 1 config: the synthetic development cohort by default; e.g. a copy of
 # configs/clinical_nlst.yaml for real data (make train-clinical CLINICAL_CONFIG=...).
 CLINICAL_CONFIG ?= configs/clinical.yaml
+# CT preprocessing: parallel processes; input / output folders for preprocess-ct-folder.
+CT_WORKERS ?= 1
+CT_INPUT ?= data/raw/luna16
+CT_OUTPUT ?= data/processed/ct_cache
 
-.PHONY: help install lint format test check split synthetic-clinical train-clinical preprocess-ct train-ct train-fusion explain explain-tabular explain-ct api app clean
+.PHONY: help install lint format test check split synthetic-clinical train-clinical preprocess-ct preprocess-ct-folder patches train-ct train-fusion explain explain-tabular explain-ct api app clean
 
 help:
 	@echo "make install  - install package + dev tools into the active Python"
@@ -15,7 +19,9 @@ help:
 	@echo "make synthetic-clinical - write the synthetic Stage 1 cohort (pipeline testing only)"
 	@echo "make split          - create / extend the train/test patient split file(s)"
 	@echo "make train-clinical - train + evaluate the Stage 1 models against PLCOm2012"
-	@echo "make preprocess-ct  - lung-mask, crop, window, resize and cache CT volumes"
+	@echo "make preprocess-ct  - lung-mask, crop, window, resize and cache the Stage 2 CT scans"
+	@echo "make preprocess-ct-folder CT_INPUT=... CT_OUTPUT=... - the same for any folder of scans"
+	@echo "make patches        - LUNA25 / LUNA16 nodule patches, patient splits, class counts"
 	@echo "make train-ct       - train + evaluate the Stage 2 CT model on the cache"
 	@echo "make train-fusion   - train + evaluate the Stage 3 fusion model on Stage 1 + 2 predictions"
 	@echo "make explain-tabular - Stage 4: SHAP for the clinical and fusion models"
@@ -42,7 +48,8 @@ test:
 check: lint test
 
 split:
-	$(PYTHON) -m lungrisk.common.cohort_split --config $(CLINICAL_CONFIG) --config configs/ct.yaml
+	$(PYTHON) -m lungrisk.common.cohort_split --config $(CLINICAL_CONFIG) --config configs/ct.yaml \
+		--config configs/nodules.yaml
 
 synthetic-clinical:
 	$(PYTHON) -m lungrisk.clinical.synthetic --config $(CLINICAL_CONFIG)
@@ -51,7 +58,18 @@ train-clinical:
 	$(PYTHON) -m lungrisk.clinical.train --config $(CLINICAL_CONFIG)
 
 preprocess-ct:
-	$(PYTHON) -m lungrisk.ct.cohort --config configs/ct.yaml
+	$(PYTHON) -m lungrisk.ct.cohort --config configs/ct.yaml --workers $(CT_WORKERS)
+
+preprocess-ct-folder:
+	$(PYTHON) -m lungrisk.ct.preprocess --config configs/ct.yaml --input $(CT_INPUT) \
+		--output $(CT_OUTPUT) --workers $(CT_WORKERS)
+
+# Nodule patches: patient table, then the shared split takes in new patients (existing
+# ones never move), then splits.json, the patches and the class counts per split.
+patches:
+	$(PYTHON) -m lungrisk.ct.dataset --config configs/nodules.yaml --tables-only
+	$(MAKE) split
+	$(PYTHON) -m lungrisk.ct.dataset --config configs/nodules.yaml --workers $(CT_WORKERS)
 
 train-ct:
 	$(PYTHON) -m lungrisk.ct.train --config configs/ct.yaml
