@@ -50,3 +50,40 @@ def test_output_is_dataframe_with_names_and_input_unchanged(train):
 def test_requires_some_feature():
     with pytest.raises(ValueError):
         build_preprocessor([], [])
+
+
+def test_feature_groups_map_derived_columns_to_their_feature(train):
+    from lungrisk.clinical.features import feature_groups
+
+    pre = build_preprocessor(["n"], ["c"], missing_indicator=True).fit(train)
+    groups = feature_groups(pre)
+    assert groups == {
+        "num__n": "n",
+        "num__missingindicator_n": "n",
+        f"cat__c_{MISSING_CATEGORY}": "c",
+        "cat__c_a": "c",
+        "cat__c_b": "c",
+    }
+    assert list(groups) == list(pre.get_feature_names_out())
+    no_indicator = feature_groups(build_preprocessor(["n"], [], missing_indicator=False).fit(train))
+    assert no_indicator == {"num__n": "n"}
+
+
+def test_feature_groups_only_indicate_columns_with_missing_values():
+    from lungrisk.clinical.features import feature_groups
+
+    df = pd.DataFrame({"full": [1.0, 2.0, 3.0], "gappy": [1.0, np.nan, 3.0]})
+    groups = feature_groups(build_preprocessor(["full", "gappy"], []).fit(df))
+    assert "num__missingindicator_full" not in groups
+    assert groups["num__missingindicator_gappy"] == "gappy"
+
+
+def test_feature_groups_reject_ambiguous_names():
+    from lungrisk.clinical.features import feature_groups
+
+    # "a" = "b_x" and "a_b" = "x" both one-hot to a column named cat__a_b_x
+    df = pd.DataFrame({"a": ["b_x", "y"], "a_b": ["x", "z"]})
+    pre = build_preprocessor([], ["a", "a_b"])
+    pre.set_output(transform="default").fit(df)
+    with pytest.raises(ValueError, match="ambiguous"):
+        feature_groups(pre)

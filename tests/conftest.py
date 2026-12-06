@@ -46,6 +46,10 @@ def scores() -> tuple[np.ndarray, np.ndarray]:
 
 @pytest.fixture
 def clinical_df() -> pd.DataFrame:
+    return make_clinical_df()
+
+
+def make_clinical_df() -> pd.DataFrame:
     """Synthetic one-row-per-patient clinical table for pipeline tests.
 
     Column names are deliberately generic: the effect sizes are arbitrary and carry no
@@ -104,3 +108,78 @@ def clinical_cfg(tmp_path, clinical_df) -> dict:
         "preprocess": {"missing_indicator": True},
         "model": {"type": "logistic_regression", "params": {}},
     }
+
+
+def train_tabular_stages(root, clinical_df: pd.DataFrame, *, model_type="logistic_regression"):
+    """Stage 1 on ``clinical_df``, a synthetic Stage 2 prediction file, then Stage 3.
+
+    Returns ``(explain_cfg, results)`` with every output under ``root``.
+    """
+    from lungrisk.clinical.train import train_clinical
+    from lungrisk.fusion.train import train_fusion
+
+    split_file = write_split(root / "splits.csv", clinical_df)
+    paths = {
+        "reports_dir": str(root / "reports"),
+        "models_dir": str(root / "models"),
+        "predictions_dir": str(root / "predictions"),
+        "explanations_dir": str(root / "explanations"),
+    }
+    common = {
+        "seed": 7,
+        "paths": paths,
+        "data": {"patient_col": "patient_id", "label_col": "label"},
+        "split": {"file": str(split_file), "test_size": 0.25, "stratify": True},
+        "evaluation": {"n_bootstrap": 50, "ci_level": 0.95, "calibration_bins": 5},
+        "cv": {"n_splits": 3},
+    }
+    params = {"n_estimators": 30} if model_type == "xgboost" else {}
+    clinical_path = root / "clinical.csv"
+    clinical_df.to_csv(clinical_path, index=False)
+    clinical = train_clinical(
+        {
+            **common,
+            "run_name": "clinical_test",
+            "data": {**common["data"], "clinical_path": str(clinical_path)},
+            "features": {"numeric": ["num_signal", "num_noise"], "categorical": ["cat_a"]},
+            "preprocess": {"missing_indicator": True},
+            "model": {"type": model_type, "params": params},
+        }
+    )
+    # Synthetic Stage 2 output on the same split (a CT model is not needed here).
+    split = pd.read_csv(split_file, dtype={"patient_id": str}).set_index("patient_id")
+    rng = np.random.default_rng(3)
+    y = clinical_df["label"].to_numpy()
+    ct_path = root / "predictions" / "20261201-000000_ct_synthetic_ct.csv"
+    pd.DataFrame(
+        {
+            "patient_id": clinical_df["patient_id"],
+            "split": np.where(
+                split.loc[clinical_df["patient_id"], "split"] == "train", "oof", "test"
+            ),
+            "label": y,
+            "prob": 1 / (1 + np.exp(-(2 * y - 1 + rng.normal(size=len(y))))),
+        }
+    ).to_csv(ct_path, index=False)
+    fusion = train_fusion(
+        {
+            **common,
+            "run_name": "fusion_test",
+            "fusion": {
+                "strategy": "late",
+                "inputs": {"clinical": str(clinical.predictions_path), "ct": str(ct_path)},
+            },
+            "model": {"type": "logistic_regression", "params": {}},
+        }
+    )
+    explain_cfg = {
+        **common,
+        "run_name": "explain_test",
+        "explain": {
+            "clinical_run": "latest",
+            "fusion_run": "latest",
+            "tabular_models": ["clinical", "fusion"],
+            "background_size": 100,
+        },
+    }
+    return explain_cfg, {"clinical": clinical, "fusion": fusion}

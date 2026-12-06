@@ -1,0 +1,29 @@
+# Stage 4: explanations of trained Stage 1-3 models (no training here)
+extends: base.yaml
+run_name: explain
+
+explain:
+  # Which trained run to explain: "latest" (newest run of that stage) or a run folder
+  # name under reports/runs/. The explained run is recorded in this run's reports.
+  clinical_run: latest
+  fusion_run: latest
+  ct_run: latest
+
+  # SHAP (make explain-tabular; tabular process, no torch)
+  tabular_models: [clinical, fusion] # drop one if that stage has not been trained
+  background_size: 200 # training patients (seeded sample) used as the SHAP reference
+
+  # Grad-CAM (make explain-ct; torch process, no xgboost / shap)
+  ct:
+    # Layer whose activations are weighted by gradients. Later layers are more
+    # class-specific but coarser: for a 128^3 input, resnet layer4 is an 8^3 grid and
+    # layer3 a 16^3 grid. densenet121: features.denseblock3 / features.denseblock4.
+    target_layer: layer4
+    max_patients: null # null = every test patient of the explained run
+    batch_size: 2
+    device: auto # auto | cpu | cuda | mps
+    # Model-randomisation check: compare each map with one from the same network with
+    # random weights. A high correlation means the map does not reflect what the model
+    # learned (Adebayo et al., Sanity Checks for Saliency Maps, NeurIPS 2018).
+    sanity_check: true
+    save_overlays: true # PNG with 3 slices per patient (in explanations_dir; gitignored)

@@ -11,7 +11,7 @@ BE project. This repository starts with the **lung cancer** module (`lungrisk`).
 | 1 | `lungrisk.clinical` | Tabular risk model from clinical data (age, smoking history, ...) |
 | 2 | `lungrisk.ct` | CT pipeline: load (SimpleITK), lung mask (lungmask), preprocess, 3D model (MONAI/PyTorch) |
 | 3 | `lungrisk.fusion` | Late fusion: stack the clinical and CT predictions per patient |
-| 4 | `lungrisk.explain` | Explanations: SHAP for tabular models, saliency for CT |
+| 4 | `lungrisk.explain` | Explanations: SHAP for the clinical and fusion models, Grad-CAM for CT |
 | - | `lungrisk.common` | Config, logging, metrics, seeds, patient-level splits, run tracking |
 
 ## Layout
@@ -166,6 +166,34 @@ AUC(fusion) - AUC(input); a CI that excludes 0 means fusion differs from that in
 `artifacts.json` records the input files used and the coefficients. Also
 `models/<run>/fusion.joblib` and `data/processed/predictions/<run>_fusion.csv`
 (gitignored).
+
+## Stage 4: explanations
+
+`lungrisk.explain` explains trained runs; it trains nothing. `configs/explain.yaml` picks
+the run of each stage (`latest` or a run folder name). Each reloaded model must
+reproduce its run's saved test predictions, so the explanations belong to the model
+that was evaluated.
+
+- `make explain-tabular`: SHAP values (in log-odds) for the clinical model (linear SHAP
+  for logistic regression, interventional TreeSHAP for XGBoost) and the fusion model.
+  The reference is a seeded sample of the run's training patients; the explained
+  patients are its test patients. Missing indicators and one-hot columns are summed
+  back to their clinical feature. Per patient, `base_value + sum(SHAP) = logit(prob)`
+  (checked on every run).
+- `make explain-ct`: Grad-CAM maps for the CT model's test patients at
+  `explain.ct.target_layer`. They are coarse (an 8^3 grid for resnet `layer4` on 128^3
+  volumes) and show where the model looked, not a lesion outline. A model-randomisation
+  sanity check (Adebayo et al., NeurIPS 2018) compares each map with one from the same
+  network with random weights; a median Spearman correlation near 1 means the maps do
+  not reflect what the model learned.
+- `make explain`: both, in separate processes.
+
+Outputs: `reports/runs/<timestamp>_explain_tabular/` (`importance.json`: mean |SHAP| per
+feature; `figures/importance_*.png`) and `reports/runs/<timestamp>_explain_ct/`
+(`explanations.json`: settings, counts, sanity-check summary). These are aggregates only.
+Per-patient SHAP tables, summary plots, saliency maps and scan overlays go to
+`data/processed/explanations/<run>/` (gitignored). Explanations describe the model,
+not what causes cancer.
 
 ## Data
 

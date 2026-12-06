@@ -49,3 +49,45 @@ def build_preprocessor(
         raise ValueError("At least one numeric or categorical feature is required")
 
     return ColumnTransformer(transformers, remainder="drop").set_output(transform="pandas")
+
+
+def feature_groups(preprocessor: ColumnTransformer) -> dict[str, str]:
+    """Map every output column of a *fitted* preprocessor to the input feature it came from.
+
+    ``num__age`` and ``num__missingindicator_age`` -> ``age``; ``cat__sex_F`` -> ``sex``.
+    Stage 4 sums SHAP values over these groups to get one value per clinical feature.
+    Built from the fitted imputer / encoder state, not by parsing names, and checked
+    against ``get_feature_names_out()``.
+    """
+    expected: dict[str, str] = {}
+
+    def add(column: str, feature: str) -> None:
+        if column in expected:
+            raise ValueError(f"Output column {column!r} is ambiguous between input features")
+        expected[column] = feature
+
+    for name, transformer, columns in preprocessor.transformers_:
+        columns = list(columns)
+        if name == "num":
+            for col in columns:
+                add(f"num__{col}", col)
+            indicator = transformer.named_steps["impute"].indicator_
+            if indicator is not None:
+                for idx in indicator.features_:
+                    add(f"num__missingindicator_{columns[idx]}", columns[idx])
+        elif name == "cat":
+            encoder = transformer.named_steps["onehot"]
+            for col, categories in zip(columns, encoder.categories_, strict=True):
+                for category in categories:
+                    add(f"cat__{col}_{category}", col)
+        elif not (name == "remainder" and transformer == "drop"):
+            raise ValueError(f"Unexpected transformer {name!r} in the preprocessor")
+
+    out = [str(c) for c in preprocessor.get_feature_names_out()]
+    if sorted(out) != sorted(expected):
+        raise ValueError(
+            "Preprocessor output columns do not match the expected feature groups: "
+            f"unexpected {sorted(set(out) - set(expected))}, "
+            f"missing {sorted(set(expected) - set(out))}"
+        )
+    return {c: expected[c] for c in out}

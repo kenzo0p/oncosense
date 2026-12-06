@@ -119,3 +119,36 @@ def test_stage3_fusion_runs_without_torch_or_xgboost():
         """
     )
     assert proc.returncode == 0, proc.stderr[-2000:]
+
+
+def test_stage4_shap_does_not_load_torch():
+    proc = run(
+        """
+        import sys, tempfile, numpy as np, pandas as pd
+        from pathlib import Path
+        sys.path.insert(0, "tests")
+        from conftest import make_clinical_df, train_tabular_stages
+        from lungrisk.explain.tabular import explain_tabular
+        root = Path(tempfile.mkdtemp())
+        cfg, _ = train_tabular_stages(root, make_clinical_df(), model_type="xgboost")
+        explain_tabular(cfg)
+        assert "xgboost" in sys.modules  # the XGBoost clinical model was explained
+        assert "torch" not in sys.modules, "Stage 4 SHAP must not load torch"
+        """
+    )
+    assert proc.returncode == 0, proc.stderr[-2000:]
+
+
+def test_stage4_saliency_modules_do_not_import_xgboost_or_shap():
+    proc = run(
+        """
+        import sys, torch
+        import lungrisk.explain.saliency as s
+        from lungrisk.ct.model import build_ct_model
+        cam = s.GradCam(build_ct_model({"architecture": "resnet10"}), "layer3")
+        cam(torch.rand(2, 1, 32, 32, 32))  # multi-threaded torch works
+        assert "xgboost" not in sys.modules, "Stage 4 Grad-CAM must not load xgboost"
+        assert "shap" not in sys.modules, "Stage 4 Grad-CAM must not load shap"
+        """
+    )
+    assert proc.returncode == 0, proc.stderr[-2000:]
