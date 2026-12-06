@@ -69,15 +69,31 @@ def clinical_df() -> pd.DataFrame:
     return df
 
 
+def write_split(path, frame: pd.DataFrame, *, test_size: float = 0.25, seed: int = 7):
+    """Write a shared patient split for ``frame`` (patient_id / label) to ``path``."""
+    from lungrisk.common.cohort_split import assign_split
+
+    table = assign_split(
+        frame[["patient_id", "label"]].drop_duplicates(),
+        patient_col="patient_id",
+        label_col="label",
+        test_size=test_size,
+        seed=seed,
+    )
+    table.to_csv(path, index=False)
+    return path
+
+
 @pytest.fixture
-def clinical_cfg(tmp_path) -> dict:
-    """Minimal Stage 1 config writing runs/models into tmp_path."""
+def clinical_cfg(tmp_path, clinical_df) -> dict:
+    """Minimal Stage 1 config writing runs/models into tmp_path, with a shared split."""
+    split_file = write_split(tmp_path / "splits.csv", clinical_df)
     return {
         "seed": 7,
         "run_name": "clinical_test",
         "paths": {"reports_dir": str(tmp_path / "reports"), "models_dir": str(tmp_path / "models")},
         "data": {"patient_col": "patient_id", "label_col": "label"},
-        "split": {"test_size": 0.25, "stratify": True},
+        "split": {"file": str(split_file), "test_size": 0.25, "stratify": True},
         "cv": {"n_splits": 3},
         "evaluation": {"n_bootstrap": 200, "ci_level": 0.95, "calibration_bins": 5},
         "features": {"numeric": ["num_signal", "num_noise"], "categorical": ["cat_a"]},

@@ -4,7 +4,8 @@
 
 Protocol (all splits by patient, see CLAUDE.md):
 
-1. Split patients once into train / test (stratified on the label).
+1. Take train / test from the shared patient split (``split.file``, made by
+   ``make split``), so every stage tests on the same patients.
 2. K-fold CV *within train*, grouped by patient: pooled out-of-fold predictions are
    evaluated as ``cv_oof``. Use this for model and hyper-parameter choices.
 3. Refit on all training patients; evaluate once on the held-out test patients (``test``).
@@ -27,10 +28,11 @@ import pandas as pd
 
 from lungrisk.clinical.data import load_clinical_table, prepare_clinical_frame
 from lungrisk.clinical.model import build_pipeline
+from lungrisk.common.cohort_split import apply_split, load_split
 from lungrisk.common.config import load_config
 from lungrisk.common.log import get_logger
 from lungrisk.common.metrics import BinaryMetrics
-from lungrisk.common.splits import patient_kfold, patient_train_test_split
+from lungrisk.common.splits import patient_kfold
 from lungrisk.common.tracking import start_run
 
 logger = get_logger(__name__)
@@ -56,7 +58,11 @@ def train_clinical(cfg: dict[str, Any], df: pd.DataFrame | None = None) -> Clini
     feature_cols = numeric + categorical
     seed = cfg["seed"]
 
-    raw = df if df is not None else load_clinical_table(data_cfg["clinical_path"])
+    raw = (
+        df
+        if df is not None
+        else load_clinical_table(data_cfg["clinical_path"], patient_col=patient_col)
+    )
     frame = prepare_clinical_frame(
         raw,
         patient_col=patient_col,
@@ -65,15 +71,12 @@ def train_clinical(cfg: dict[str, Any], df: pd.DataFrame | None = None) -> Clini
         categorical=categorical,
         pack_years_from=feat_cfg.get("pack_years_from"),
     )
+    # Before start_run, so a missing / incomplete split does not leave an empty run folder.
+    train, test = apply_split(
+        frame, load_split(cfg["split"]["file"], patient_col=patient_col), patient_col=patient_col
+    )
 
     with start_run(cfg) as run:
-        train, test = patient_train_test_split(
-            frame,
-            patient_col=patient_col,
-            test_size=cfg["split"]["test_size"],
-            seed=seed,
-            label_col=label_col if cfg["split"].get("stratify", True) else None,
-        )
         train = train.reset_index(drop=True)
         y_train = train[label_col].to_numpy()
         logger.info(

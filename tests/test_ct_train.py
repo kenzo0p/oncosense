@@ -5,7 +5,9 @@ import pandas as pd
 import pytest
 import torch
 import yaml
+from conftest import write_split
 
+from lungrisk.clinical.train import train_clinical
 from lungrisk.ct.model import build_ct_model
 from lungrisk.ct.train import EarlyStopping, main, resolve_device, train_ct
 
@@ -33,7 +35,7 @@ def build_cache(root, n=60, seed=0):
     return out
 
 
-def make_cfg(root, processed):
+def make_cfg(root, processed, split_file):
     return {
         "seed": 3,
         "run_name": "ct_test",
@@ -47,7 +49,7 @@ def make_cfg(root, processed):
             "label_col": "label",
             "processed_dir": str(processed),
         },
-        "split": {"test_size": 0.25, "stratify": True},
+        "split": {"file": str(split_file), "test_size": 0.25, "stratify": True},
         "evaluation": {"n_bootstrap": 100, "ci_level": 0.95, "calibration_bins": 5},
         "preprocess": dict(PCFG),
         "augment": {"flip_axes": [2], "flip_prob": 0.5},
@@ -68,7 +70,10 @@ def make_cfg(root, processed):
 @pytest.fixture(scope="module")
 def setup(tmp_path_factory):
     root = tmp_path_factory.mktemp("ct")
-    return root, make_cfg(root, build_cache(root))
+    processed = build_cache(root)
+    manifest = pd.read_csv(processed / "manifest.csv", dtype={"patient_id": str})
+    split_file = write_split(root / "splits.csv", manifest, seed=3)
+    return root, make_cfg(root, processed, split_file)
 
 
 @pytest.fixture(scope="module")
@@ -168,3 +173,63 @@ def test_resolve_device():
     if not torch.cuda.is_available():
         with pytest.raises(ValueError, match="CUDA"):
             resolve_device("cuda")
+
+
+def test_uses_the_shared_split_file(setup, trained):
+    _, cfg = setup
+    split = pd.read_csv(cfg["split"]["file"])
+    assert trained.test_patients == set(split.loc[split["split"] == "test", "patient_id"])
+    assert trained.train_patients | trained.val_patients == set(
+        split.loc[split["split"] == "train", "patient_id"]
+    )
+
+
+def test_no_patient_is_test_in_one_stage_and_train_in_the_other(tmp_path_factory):
+    """Stage 1 and Stage 2 on overlapping cohorts with one shared split file."""
+    from lungrisk.common.cohort_split import assign_split
+
+    root = tmp_path_factory.mktemp("cross")
+    processed = build_cache(root, n=60)  # CT patients CT0000-CT0059
+    ct = pd.read_csv(processed / "manifest.csv", dtype={"patient_id": str})
+    rng = np.random.default_rng(0)
+    # Clinical cohort: CT0030-CT0089 (30 shared with CT, 30 clinical-only), same labels
+    ids = [f"CT{i:04d}" for i in range(30, 90)]
+    labels = (
+        ct.set_index("patient_id")["label"]
+        .reindex(ids)
+        .fillna(pd.Series((np.arange(60) % 3 == 0).astype(int), index=ids))
+        .astype(int)
+    )
+    clinical = pd.DataFrame(
+        {"patient_id": ids, "label": labels.to_numpy(), "num": rng.normal(size=60) + labels}
+    )
+    union = pd.concat([ct[["patient_id", "label"]], clinical[["patient_id", "label"]]])
+    split_file = root / "splits.csv"
+    assign_split(
+        union.drop_duplicates(),
+        patient_col="patient_id",
+        label_col="label",
+        test_size=0.25,
+        seed=3,
+    ).to_csv(split_file, index=False)
+
+    ct_result = train_ct(make_cfg(root, processed, split_file))
+    clinical_result = train_clinical(
+        {
+            "seed": 3,
+            "paths": {"reports_dir": str(root / "reports"), "models_dir": str(root / "models")},
+            "data": {"patient_col": "patient_id", "label_col": "label"},
+            "split": {"file": str(split_file), "test_size": 0.25},
+            "cv": {"n_splits": 3},
+            "evaluation": {"n_bootstrap": 50},
+            "features": {"numeric": ["num"], "categorical": []},
+            "model": {"type": "logistic_regression"},
+        },
+        df=clinical,
+    )
+
+    ct_fit = ct_result.train_patients | ct_result.val_patients
+    assert ct_result.test_patients.isdisjoint(clinical_result.train_patients)
+    assert clinical_result.test_patients.isdisjoint(ct_fit)
+    shared = set(ct["patient_id"]) & set(clinical["patient_id"])
+    assert ct_result.test_patients & shared == clinical_result.test_patients & shared

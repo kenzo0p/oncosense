@@ -5,8 +5,10 @@
 
 Protocol (all splits by patient, see CLAUDE.md):
 
-1. Split patients into train / test with the same function, test_size and seed as Stage 1.
-2. Split the training patients again into train / validation (``train.val_size``).
+1. Take train / test from the shared patient split (``split.file``, made by
+   ``make split``): the same test patients as every other stage.
+2. Split the training patients into train / validation (``train.val_size``). The
+   validation patients are always a subset of the shared training patients.
 3. Train with BCE loss; after every epoch compute validation loss. Keep the epoch with
    the lowest validation loss (a proper scoring rule, so calibration is not traded away
    for AUC) and stop early after ``train.early_stopping_patience`` epochs without a gain.
@@ -34,6 +36,7 @@ from sklearn.metrics import roc_auc_score
 from torch import nn
 from torch.utils.data import DataLoader
 
+from lungrisk.common.cohort_split import apply_split, load_split
 from lungrisk.common.config import load_config
 from lungrisk.common.log import get_logger
 from lungrisk.common.metrics import BinaryMetrics
@@ -136,15 +139,12 @@ def train_ct(cfg: dict[str, Any]) -> CTTrainResult:
     seed = cfg["seed"]
     manifest = load_processed_manifest(cfg)
     stratify = label_col if cfg["split"].get("stratify", True) else None
+    # Before start_run, so a missing / incomplete split does not leave an empty run folder.
+    train_all, test = apply_split(
+        manifest, load_split(cfg["split"]["file"], patient_col=patient_col), patient_col=patient_col
+    )
 
     with start_run(cfg) as run:  # seeds Python / NumPy / torch
-        train_all, test = patient_train_test_split(
-            manifest,
-            patient_col=patient_col,
-            test_size=cfg["split"]["test_size"],
-            seed=seed,
-            label_col=stratify,
-        )
         train, val = patient_train_test_split(
             train_all,
             patient_col=patient_col,

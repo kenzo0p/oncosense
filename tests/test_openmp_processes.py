@@ -52,11 +52,14 @@ def test_stage1_xgboost_training_runs_without_torch():
         x = rng.normal(size=120)
         df = pd.DataFrame({"pid": [f"S{i}" for i in range(120)], "y": (x > 0).astype(int), "x": x})
         d = tempfile.mkdtemp()
+        from lungrisk.common.cohort_split import assign_split
+        split = assign_split(df, patient_col="pid", label_col="y", test_size=0.25, seed=1)
+        split.to_csv(f"{d}/splits.csv", index=False)
         train_clinical({
             "seed": 1,
             "paths": {"reports_dir": d, "models_dir": d},
             "data": {"patient_col": "pid", "label_col": "y"},
-            "split": {"test_size": 0.25},
+            "split": {"file": f"{d}/splits.csv", "test_size": 0.25},
             "cv": {"n_splits": 3},
             "evaluation": {"n_bootstrap": 20},
             "features": {"numeric": ["x"], "categorical": []},

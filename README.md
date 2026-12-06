@@ -64,23 +64,34 @@ make app     # Streamlit demo
 A training script follows this pattern:
 
 ```python
+from lungrisk.common.cohort_split import apply_split, load_split
 from lungrisk.common.config import load_config
-from lungrisk.common.splits import patient_train_test_split
 from lungrisk.common.tracking import start_run
 
 cfg = load_config("configs/clinical.yaml")
+split = load_split(cfg["split"]["file"], patient_col="patient_id")  # made by `make split`
+train, test = apply_split(df, split, patient_col="patient_id")
 with start_run(cfg) as run:  # seeds RNGs; saves config.yaml and env.json to reports/runs/...
-    train, test = patient_train_test_split(
-        df,
-        patient_col="patient_id",
-        label_col="label",
-        test_size=cfg["split"]["test_size"],
-        seed=cfg["seed"],
-    )
     # ... fit on train ...
     run.evaluate_binary("test", test["label"], p_test, groups=test["patient_id"])
     # -> metrics.json (AUC + 95% bootstrap CI, Brier) and figures/calibration_test.png
 ```
+
+## Shared patient split
+
+Every stage takes its train/test patients from one file, `data/processed/splits.csv`, so
+no stage is tested on a patient another stage trained on (which would leak into Stage 3
+fusion). Create it after the cohort tables are in place, before any training:
+
+```bash
+make split
+```
+
+It reads every cohort table the stage configs point at (`data.clinical_path`,
+`data.ct_manifest`), and on the first run makes a stratified split of all patients
+(`split.test_size`, `seed`). Running it again only assigns patients that are new;
+nobody already assigned ever moves. Training refuses to run on patients missing from the
+file. Delete the file to re-split only while no model has been evaluated on test.
 
 ## Stage 1: clinical model
 
@@ -90,9 +101,9 @@ with start_run(cfg) as run:  # seeds RNGs; saves config.yaml and env.json to rep
    label column and the feature columns.
 2. List the feature columns in `configs/clinical.yaml` (`features.numeric`,
    `features.categorical`; optionally `pack_years_from` to derive pack-years).
-3. `make train-clinical`
+3. `make split` (once; again after adding patients), then `make train-clinical`
 
-What it does: splits patients once into train/test (stratified), runs patient-grouped
+What it does: takes train/test from the shared split, runs patient-grouped
 5-fold CV inside train (`cv_oof` metrics, for model choices), refits on all training
 patients and scores the test patients once (`test` metrics). Preprocessing (median
 imputation with missing indicators, scaling, one-hot) is fitted inside each fold.
@@ -115,7 +126,8 @@ per patient to a lung cancer probability.
    (downloads its weights on first use), resample, crop to the lungs, window, pad to a
    cube and resize. Volumes are cached in `data/processed/ct/`; failed scans are listed in
    `failures.csv` there.
-4. `make train-ct`: patient-level train/val/test split (same test split rule as Stage 1),
+4. `make split` (if the CT manifest added patients), then `make train-ct`: train/test from
+   the shared split, validation patients carved out of the training patients,
    training with early stopping on validation loss, then one evaluation on the test
    patients. Training refuses a cache made with different preprocessing settings.
 

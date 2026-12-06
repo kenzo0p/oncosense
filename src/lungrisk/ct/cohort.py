@@ -26,6 +26,7 @@ import yaml
 
 from lungrisk.common.config import load_config
 from lungrisk.common.log import get_logger
+from lungrisk.common.tables import read_table
 from lungrisk.common.validation import check_patient_table
 from lungrisk.ct.io import read_ct, to_array
 from lungrisk.ct.preprocess import (
@@ -110,7 +111,7 @@ def load_ct_manifest(cfg: dict[str, Any]) -> pd.DataFrame:
             f"CT manifest not found at {path}. Create it (patient, label, scan path per row) "
             "and set data.ct_manifest in configs/ct.yaml."
         )
-    manifest = pd.read_csv(path)
+    manifest = read_table(path, patient_col=data["patient_col"])
     patient_col, label_col, path_col = data["patient_col"], data["label_col"], data["path_col"]
     check_patient_table(manifest, patient_col=patient_col, label_col=label_col, table="CT manifest")
     if path_col not in manifest.columns or manifest[path_col].isna().any():

@@ -1,7 +1,9 @@
 import json
+from pathlib import Path
 
 import joblib
 import numpy as np
+import pandas as pd
 import pytest
 
 from lungrisk.clinical.train import main, train_clinical
@@ -77,3 +79,23 @@ def test_refuses_to_train_without_features(clinical_df, clinical_cfg):
     cfg = {**clinical_cfg, "features": {"numeric": [], "categorical": []}}
     with pytest.raises(ValueError, match="No features"):
         train_clinical(cfg, df=clinical_df)
+
+
+def test_uses_the_shared_split_file(clinical_df, clinical_cfg):
+    split = pd.read_csv(clinical_cfg["split"]["file"])
+    result = train_clinical(clinical_cfg, df=clinical_df)
+    assert result.test_patients == set(split.loc[split["split"] == "test", "patient_id"])
+    assert result.train_patients == set(split.loc[split["split"] == "train", "patient_id"])
+
+
+def test_missing_or_incomplete_split_fails_before_creating_a_run(
+    tmp_path, clinical_df, clinical_cfg
+):
+    runs = Path(clinical_cfg["paths"]["reports_dir"]) / "runs"
+    no_file = {**clinical_cfg, "split": {**clinical_cfg["split"], "file": str(tmp_path / "x.csv")}}
+    with pytest.raises(FileNotFoundError, match="make split"):
+        train_clinical(no_file, df=clinical_df)
+    extra = pd.concat([clinical_df, clinical_df.iloc[[0]].assign(patient_id="NEW")])
+    with pytest.raises(ValueError, match="not in the split file"):
+        train_clinical(clinical_cfg, df=extra)
+    assert not runs.exists() or not any(runs.iterdir())

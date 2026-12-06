@@ -15,6 +15,7 @@ import torch
 import yaml
 from torch.utils.data import Dataset
 
+from lungrisk.common.tables import read_table
 from lungrisk.common.validation import check_patient_table
 from lungrisk.ct.cohort import PROCESSED_MANIFEST, SETTINGS_FILE, VOLUME_COL
 
@@ -46,7 +47,7 @@ def load_processed_manifest(cfg: dict[str, Any]) -> pd.DataFrame:
             "re-run `make preprocess-ct`"
         )
 
-    manifest = pd.read_csv(manifest_path)
+    manifest = read_table(manifest_path, patient_col=data["patient_col"])
     check_patient_table(
         manifest,
         patient_col=data["patient_col"],

@@ -14,24 +14,21 @@ import numpy as np
 import pandas as pd
 
 from lungrisk.clinical.transforms import pack_years
+from lungrisk.common.tables import read_table
 from lungrisk.common.validation import check_patient_table
 
 PACK_YEARS_COL = "pack_years"
 
 
-def load_clinical_table(path: str | Path) -> pd.DataFrame:
-    """Read a CSV or Parquet file."""
+def load_clinical_table(path: str | Path, *, patient_col: str | None = None) -> pd.DataFrame:
+    """Read a CSV or Parquet file (``patient_col``, if given, is read as text)."""
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(
             f"Clinical table not found at {path}. Put the dataset under data/raw/ and set "
             "data.clinical_path in configs/clinical.yaml."
         )
-    if path.suffix == ".csv":
-        return pd.read_csv(path)
-    if path.suffix in {".parquet", ".pq"}:
-        return pd.read_parquet(path)
-    raise ValueError(f"Unsupported file type {path.suffix!r}; use .csv or .parquet")
+    return read_table(path, patient_col=patient_col)
 
 
 def _category_string(value: object) -> str:

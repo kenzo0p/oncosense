@@ -10,10 +10,16 @@ Stage 3 `fusion/` (clinical + CT) → Stage 4 `explain/` (SHAP, saliency). Share
 ## Rules (non-negotiable)
 
 1. **Patient-level splits only.** A patient never appears in both train and test (or train
-   and validation, or two CV folds' validation sets). Split with
-   `lungrisk.common.splits.patient_train_test_split` / `patient_kfold`, never a row-level
-   `train_test_split` or `KFold`. Any new split code must call `assert_no_patient_overlap`.
-   Fit scalers, imputers, feature selection and thresholds on the training patients only.
+   and validation, or two CV folds' validation sets).
+   - **Train/test comes from the one shared split file** (`split.file`, made by `make split`;
+     `lungrisk.common.cohort_split.load_split` + `apply_split`). Every stage, and Stage 3
+     fusion, uses it, so no stage tests on a patient another stage trained on. Never
+     re-split train/test inside a stage, and never delete/regenerate the split file after
+     any model has been evaluated on the test set. `make split` only adds new patients.
+   - Inside the training patients, use `patient_train_test_split` / `patient_kfold` for
+     validation and CV; never a row-level `train_test_split` or `KFold`. Any new split
+     code must call `assert_no_patient_overlap`.
+   - Fit scalers, imputers, feature selection and thresholds on training patients only.
 2. **Report AUC with 95% bootstrap CI, Brier score and a calibration plot for every model,
    not accuracy alone.** Use `run.evaluate_binary(split, y_true, y_prob, groups=patient_ids)`
    (from `lungrisk.common.tracking`), which writes all three. Pass `groups` whenever there is
@@ -43,6 +49,7 @@ make lint      # ruff check + ruff format --check
 make format    # auto-fix and reformat
 make test      # pytest
 make check     # lint + test (run before every commit)
+make split           # create / extend the shared train/test patient split (run first)
 make train-clinical  # Stage 1: CV + held-out test, writes reports/runs/...
 make preprocess-ct   # Stage 2: cache lung-masked, windowed, resized volumes
 make train-ct        # Stage 2: train/val/test, writes reports/runs/...
