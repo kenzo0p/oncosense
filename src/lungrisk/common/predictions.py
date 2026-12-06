@@ -61,6 +61,14 @@ def prediction_path(directory: str | Path, run_name: str, stage: str) -> Path:
     return Path(directory) / f"{run_name}_{stage}.csv"
 
 
+def run_name_from_prediction_path(path: str | Path, stage: str) -> str:
+    """Inverse of :func:`prediction_path`: ``.../<run>_<stage>.csv`` -> ``<run>``."""
+    name, suffix = Path(path).name, f"_{stage}.csv"
+    if not name.endswith(suffix) or len(name) == len(suffix):
+        raise ValueError(f"{name!r} is not a {stage} prediction file (<run>{suffix})")
+    return name[: -len(suffix)]
+
+
 def make_predictions(
     patients: ArrayLike,
     split: str | Sequence[str],

@@ -5,7 +5,8 @@ Assessment**. Current scope: the **lung cancer** module, package `lungrisk` (`sr
 
 Pipeline: Stage 1 `clinical/` (tabular risk model) → Stage 2 `ct/` (CT imaging model) →
 Stage 3 `fusion/` (clinical + CT) → Stage 4 `explain/` (SHAP, saliency). Shared code is in
-`common/`. Serving: `api/` (FastAPI), `app/` (Streamlit). Settings: `configs/*.yaml`.
+`common/`. Serving: `serving/` (served runs), `api/` (FastAPI), `app/` (Streamlit, an API
+client only). Settings: `configs/*.yaml` (`configs/serving.yaml` for the API).
 
 ## Rules (non-negotiable)
 
@@ -55,8 +56,8 @@ make preprocess-ct   # Stage 2: cache lung-masked, windowed, resized volumes
 make train-ct        # Stage 2: train/val/test, writes reports/runs/...
 make train-fusion    # Stage 3: stack Stage 1 + 2 predictions, writes reports/runs/...
 make explain         # Stage 4: SHAP (clinical, fusion) + Grad-CAM (CT), two processes
-make api       # uvicorn api.main:app --reload
-make app       # streamlit run app/streamlit_app.py
+make api       # uvicorn api.main:app --reload (serves configs/serving.yaml runs)
+make app       # streamlit run app/streamlit_app.py (client of the API)
 ```
 
 The Makefile uses `.venv/bin/python` when it exists. Python 3.11 only.
@@ -73,8 +74,12 @@ The Makefile uses `.venv/bin/python` when it exists. Python 3.11 only.
   OpenMP runtimes and whichever runs second segfaults. Tabular code (clinical, fusion on
   saved CT scores, SHAP in `explain/tabular.py`) must not import torch; CT code (including
   Grad-CAM in `explain/saliency.py`) must not import xgboost or shap; hand results between
-  them through files (e.g. `data/processed/predictions/`).
+  them through files (e.g. `data/processed/predictions/`). The API process is tabular:
+  the CT model is served from a spawned worker (`serving/ct_service.py` starts
+  `serving/ct_worker.py`); never import `ct_worker` or `lungrisk.ct.data` in the API.
   `tests/test_openmp_processes.py` enforces this.
-- Research prototype: UI and API text must say it is not for clinical use.
+- Research prototype: UI and API text must say it is not for clinical use
+  (`lungrisk.serving.common.DISCLAIMER`, in every API response). Never log request
+  values, uploaded scans or upload file names.
 - Per-patient explanations (SHAP values, saliency maps, overlays of scans) go to
   `paths.explanations_dir` (gitignored), never `reports/`; reports hold aggregates only.

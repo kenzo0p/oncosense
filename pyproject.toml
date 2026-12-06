@@ -27,8 +27,10 @@ dependencies = [
     "pyyaml>=6.0",
     # Serving
     "fastapi>=0.110",
+    "python-multipart>=0.0.9", # CT scan uploads (multipart form data)
     "uvicorn[standard]>=0.29",
-    "streamlit>=1.33",
+    "streamlit>=1.40",
+    "requests>=2.31", # the Streamlit app's API client
 ]
 
 [project.optional-dependencies]

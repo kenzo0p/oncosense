@@ -40,8 +40,12 @@ def _category_string(value: object) -> str:
 
 
 def _as_category_strings(s: pd.Series) -> pd.Series:
-    """Categories as Python strings (0, 0.0 and "0" agree); missing values stay NaN."""
-    return s.map(lambda v: v if pd.isna(v) else _category_string(v)).astype(object)
+    """Categories as Python strings (0, 0.0 and "0" agree); every missing value is NaN.
+
+    None (JSON null, a Parquet null) must become NaN too: the imputer only treats NaN as
+    missing, so a None would otherwise be encoded as an unknown category.
+    """
+    return s.map(lambda v: np.nan if pd.isna(v) else _category_string(v)).astype(object)
 
 
 def prepare_clinical_frame(

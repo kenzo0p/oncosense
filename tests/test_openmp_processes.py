@@ -13,21 +13,26 @@ import os
 import subprocess
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
+import yaml
 
 pytest.importorskip("xgboost")
 pytest.importorskip("torch")
 
+ROOT = Path(__file__).resolve().parents[1]
 
-def run(code: str) -> subprocess.CompletedProcess:
+
+def run(code: str, *args: str) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if k != "OMP_NUM_THREADS"}
     return subprocess.run(
-        [sys.executable, "-c", textwrap.dedent(code)],
+        [sys.executable, "-c", textwrap.dedent(code), *args],
         capture_output=True,
         text=True,
-        timeout=180,
+        timeout=300,
         env=env,
+        cwd=ROOT,
     )
 
 
@@ -152,3 +157,34 @@ def test_stage4_saliency_modules_do_not_import_xgboost_or_shap():
         """
     )
     assert proc.returncode == 0, proc.stderr[-2000:]
+
+
+def test_api_serves_xgboost_and_the_ct_model_without_loading_torch(served_stages, tmp_path):
+    cfg, info = served_stages  # clinical model: XGBoost; CT model: torch
+    path = tmp_path / "serving.yaml"
+    path.write_text(yaml.safe_dump(cfg))
+    scan = str(next(iter(info["scans"].values())))
+    proc = run(
+        """
+        import sys
+        from fastapi.testclient import TestClient
+        from api.main import create_app
+        with TestClient(create_app(sys.argv[1])) as client:
+            health = client.get("/health").json()["models"]
+            assert all(m["available"] for m in health.values()), health
+            body = {"features": {"num_signal": 0.5, "num_noise": 0.1, "cat_a": "x"}}
+            r = client.post("/predict/clinical", json=body)  # xgboost + shap, here
+            assert r.status_code == 200, r.text
+            with open(sys.argv[2], "rb") as f:  # torch, in the worker process
+                r = client.post("/predict/ct", files={"file": ("scan.nii.gz", f)})
+            assert r.status_code == 200, r.text
+            worker = client.app.state.models.get("ct").worker.call("loaded_modules", timeout=60)
+        assert "xgboost" in sys.modules and "shap" in sys.modules
+        assert "torch" not in sys.modules, "the API process must not load torch"
+        assert "torch" in worker, worker
+        assert "xgboost" not in worker and "shap" not in worker, "the CT worker loaded them"
+        """,
+        str(path),
+        scan,
+    )
+    assert proc.returncode == 0, proc.stderr[-3000:]

@@ -31,6 +31,7 @@ from lungrisk.common.predictions import (
     load_predictions,
     prediction_path,
     predictions_dir,
+    run_name_from_prediction_path,
 )
 
 LATEST = "latest"
@@ -59,8 +60,12 @@ class StageRun:
     predictions: pd.DataFrame = field(repr=False)
 
 
-def resolve_stage_run(cfg: dict[str, Any], stage: str, spec: str | None = LATEST) -> StageRun:
+def resolve_stage_run(
+    cfg: dict[str, Any], stage: str, spec: str | None = LATEST, *, section: str = "explain"
+) -> StageRun:
     """Locate a stage's run (``spec``: ``latest`` or a run folder name / path) and check it.
+
+    ``section`` is the config section naming the run (``explain``, ``serving``), for messages.
 
     Raises if a file is missing, the run used other patient / label columns, or its
     prediction file does not match the shared patient split.
@@ -72,10 +77,10 @@ def resolve_stage_run(cfg: dict[str, Any], stage: str, spec: str | None = LATEST
             pred_path = latest_predictions(pred_dir, stage)
         except FileNotFoundError as exc:
             raise FileNotFoundError(
-                f"No {stage} run to explain (no <run>_{stage}.csv in {pred_dir}). Train that "
-                f"stage first, or set explain.{stage}_run to a run folder name."
+                f"No {stage} run found (no <run>_{stage}.csv in {pred_dir}). Train that "
+                f"stage first, or set {section}.{stage}_run to a run folder name."
             ) from exc
-        name = pred_path.name[: -len(f"_{stage}.csv")]
+        name = run_name_from_prediction_path(pred_path, stage)
     else:
         name = Path(spec).name
         pred_path = prediction_path(pred_dir, name, stage)

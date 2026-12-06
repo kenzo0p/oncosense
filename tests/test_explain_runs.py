@@ -64,7 +64,7 @@ def test_run_that_disagrees_with_the_shared_split_is_refused(trained):
 
 def test_no_run_of_that_stage(trained):
     cfg, _ = trained
-    with pytest.raises(FileNotFoundError, match="No fusion run to explain"):
+    with pytest.raises(FileNotFoundError, match="No fusion run found"):
         resolve_stage_run(
             {**cfg, "paths": {**cfg["paths"], "predictions_dir": "nowhere"}}, "fusion"
         )

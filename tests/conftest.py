@@ -183,3 +183,168 @@ def train_tabular_stages(root, clinical_df: pd.DataFrame, *, model_type="logisti
         },
     }
     return explain_cfg, {"clinical": clinical, "fusion": fusion}
+
+
+# --- all three stages trained end to end (serving tests) ------------------------------
+
+SCAN_SHAPE = (24, 24, 24)  # z, y, x of the synthetic raw scans
+SCAN_SPACING = (1.5, 1.5, 1.5)
+# Arbitrary settings for synthetic scans only; not a recommendation for real data.
+SERVING_PCFG = {
+    "hu_window": [-1000, 400],
+    "target_spacing_mm": [1.5, 1.5, 1.5],
+    "lung_mask": False,  # no lungmask download in tests
+    "keep_aspect": True,
+    "output_shape": [32, 32, 32],
+}
+
+
+def make_scan_array(label: int, rng: np.random.Generator) -> np.ndarray:
+    """Synthetic HU-like (z, y, x) int16 volume; positives carry a bright cube."""
+    arr = rng.normal(-700, 60, SCAN_SHAPE)
+    if label:
+        arr[4:12, 4:12, 4:12] += 900
+    return arr.astype(np.int16)
+
+
+def write_scan(path, arr: np.ndarray, spacing=SCAN_SPACING):
+    import SimpleITK as sitk
+
+    img = sitk.GetImageFromArray(arr)
+    img.SetSpacing(spacing)
+    sitk.WriteImage(img, str(path))
+    return path
+
+
+def train_serving_stages(root, n: int = 60):
+    """Stage 1 (XGBoost), Stage 2 (CT model trained on raw synthetic scans) and Stage 3,
+    all on the same ``n`` patients and shared split.
+
+    Returns ``(serving_cfg, info)``; ``info`` holds the train results, the clinical
+    table and each patient's raw scan path.
+    """
+    from lungrisk.clinical.train import train_clinical
+    from lungrisk.ct.cohort import preprocess_cohort
+    from lungrisk.ct.train import train_ct
+    from lungrisk.fusion.train import train_fusion
+
+    clinical_df = make_clinical_df().head(n).reset_index(drop=True)
+    split_file = write_split(root / "splits.csv", clinical_df)
+    common = {
+        "seed": 7,
+        "paths": {
+            "reports_dir": str(root / "reports"),
+            "models_dir": str(root / "models"),
+            "predictions_dir": str(root / "predictions"),
+            "explanations_dir": str(root / "explanations"),
+        },
+        "data": {"patient_col": "patient_id", "label_col": "label"},
+        "split": {"file": str(split_file), "test_size": 0.25, "stratify": True},
+        "evaluation": {"n_bootstrap": 50, "ci_level": 0.95, "calibration_bins": 5},
+        "cv": {"n_splits": 3},
+    }
+    clinical_path = root / "clinical.csv"
+    clinical_df.to_csv(clinical_path, index=False)
+    clinical = train_clinical(
+        {
+            **common,
+            "run_name": "clinical_test",
+            "data": {**common["data"], "clinical_path": str(clinical_path)},
+            "features": {"numeric": ["num_signal", "num_noise"], "categorical": ["cat_a"]},
+            "preprocess": {"missing_indicator": True},
+            "model": {"type": "xgboost", "params": {"n_estimators": 30}},
+        }
+    )
+
+    rng = np.random.default_rng(5)
+    scan_dir = root / "raw" / "scans"
+    scan_dir.mkdir(parents=True)
+    scans, rows = {}, []
+    for pid, y in zip(clinical_df["patient_id"], clinical_df["label"], strict=True):
+        scans[pid] = write_scan(scan_dir / f"{pid}.nii.gz", make_scan_array(int(y), rng))
+        rows.append({"patient_id": pid, "label": int(y), "ct_path": f"scans/{pid}.nii.gz"})
+    pd.DataFrame(rows).to_csv(root / "raw" / "ct_manifest.csv", index=False)
+    ct_cfg = {
+        **common,
+        "run_name": "ct_test",
+        "data": {
+            **common["data"],
+            "ct_manifest": str(root / "raw" / "ct_manifest.csv"),
+            "path_col": "ct_path",
+            "processed_dir": str(root / "processed_ct"),
+        },
+        "preprocess": dict(SERVING_PCFG),
+        "augment": {},
+        "model": {"architecture": "resnet10", "params": {}},
+        "train": {
+            "val_size": 0.25,
+            "cv_folds": 3,  # out-of-fold CT predictions for every training patient
+            "epochs": 2,
+            "batch_size": 8,
+            "lr": 1e-3,
+            "weight_decay": 0.0,
+            "early_stopping_patience": 2,
+            "num_workers": 0,
+            "device": "cpu",
+        },
+    }
+    preprocess_cohort(ct_cfg)
+    ct = train_ct(ct_cfg)
+    fusion = train_fusion(
+        {
+            **common,
+            "run_name": "fusion_test",
+            "fusion": {
+                "strategy": "late",
+                "inputs": {
+                    "clinical": str(clinical.predictions_path),
+                    "ct": str(ct.predictions_path),
+                },
+            },
+            "model": {"type": "logistic_regression", "params": {}},
+        }
+    )
+    serving_cfg = {
+        **common,
+        "run_name": "serving_test",
+        "serving": {
+            "clinical_run": "latest",
+            "ct_run": "latest",
+            "fusion_run": "latest",
+            "explain": True,
+            "background_size": 50,
+            "ct": {
+                "device": "cpu",
+                "max_upload_mb": 1,
+                "timeout_s": 120,
+                "start_timeout_s": 180,
+                "verify_patients": 3,
+            },
+        },
+    }
+    info = {
+        "clinical": clinical,
+        "ct": ct,
+        "fusion": fusion,
+        "clinical_df": clinical_df,
+        "scans": scans,
+    }
+    return serving_cfg, info
+
+
+@pytest.fixture(scope="session")
+def served_stages(tmp_path_factory):
+    """All three stages trained once per test session (see train_serving_stages)."""
+    return train_serving_stages(tmp_path_factory.mktemp("served"))
+
+
+def request_features(row: pd.Series, names) -> dict:
+    """A clinical table row as an API request: NaN -> None (unknown)."""
+    out = {}
+    for name in names:
+        value = row[name]
+        if pd.isna(value):
+            out[name] = None
+        else:
+            out[name] = value.item() if isinstance(value, np.generic) else value
+    return out

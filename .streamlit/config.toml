@@ -1,0 +1,7 @@
+# Streamlit settings for `make app` (read from the folder streamlit is started in).
+[server]
+# MB; keep in step with serving.ct.max_upload_mb in configs/serving.yaml
+maxUploadSize = 1024
+
+[browser]
+gatherUsageStats = false

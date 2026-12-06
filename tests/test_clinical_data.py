@@ -106,6 +106,34 @@ def test_category_codes_agree_across_types():
     assert keep["sex"].tolist() == ["0.5", "M", "2"]
 
 
+@pytest.mark.parametrize("values", [[None, None, None], [None, np.nan, "1"]])
+def test_missing_categories_are_nan_whatever_their_form(values):
+    # An all-None column (e.g. a one-row API request with null) must not stay None.
+    df = raw().assign(sex=pd.Series(values, dtype=object))
+    before = df.copy()
+    out = prepare_clinical_frame(df, **COLS, numeric=[], categorical=["sex"])
+    for i, v in enumerate(values):
+        if v is None or v is np.nan:
+            assert out["sex"].iloc[i] is not None and np.isnan(out["sex"].iloc[i])
+    pd.testing.assert_frame_equal(df, before)  # input not modified
+
+
+def test_missing_categories_are_imputed_as_missing():
+    # None and NaN must reach the model as the same "missing" category, never as unknown
+    from lungrisk.clinical.features import MISSING_CATEGORY, build_preprocessor
+
+    fit = prepare_clinical_frame(
+        raw().assign(sex=["0", np.nan, "1"]), **COLS, numeric=[], categorical=["sex"]
+    )
+    pre = build_preprocessor([], ["sex"]).fit(fit[["sex"]])
+    for missing in (None, np.nan):
+        one_row = raw().head(1).assign(sex=pd.Series([missing], dtype=object))
+        row = prepare_clinical_frame(one_row, **COLS, numeric=[], categorical=["sex"])
+        encoded = pre.transform(row[["sex"]]).iloc[0]
+        assert encoded[f"cat__sex_{MISSING_CATEGORY}"] == 1.0
+        assert encoded.sum() == 1.0
+
+
 def test_load_csv_and_parquet(tmp_path):
     df = raw().drop(columns="age")  # parquet needs one type per column
     df.to_csv(tmp_path / "t.csv", index=False)

@@ -182,13 +182,13 @@ def explain_pipeline(
 # --- loading each explained model with exactly its training / test patients --------
 
 
-def _background(frame: pd.DataFrame, n: int, seed: int) -> pd.DataFrame:
+def sample_background(frame: pd.DataFrame, n: int, seed: int) -> pd.DataFrame:
     if n < 1:
         raise ValueError("explain.background_size must be >= 1")
     return frame if len(frame) <= n else frame.sample(n=n, random_state=seed)
 
 
-def _check_reproduces(run: StageRun, probs: np.ndarray, saved: np.ndarray) -> None:
+def check_reproduces(run: StageRun, probs: np.ndarray, saved: np.ndarray) -> None:
     worst = float(np.max(np.abs(probs - saved)))
     if worst > 1e-5:
         raise ValueError(
@@ -234,8 +234,8 @@ def explain_clinical(
     pipe = joblib.load(run.model_path)
     X = frame.loc[test[patient_col], feature_cols]
     probs = pipe.predict_proba(X)[:, 1]
-    _check_reproduces(run, probs, test[PROB_COL].to_numpy())
-    background = _background(
+    check_reproduces(run, probs, test[PROB_COL].to_numpy())
+    background = sample_background(
         frame.loc[train_ids, feature_cols], int(cfg["explain"]["background_size"]), cfg["seed"]
     )
     values = explain_pipeline(
@@ -275,8 +275,8 @@ def explain_fusion(
     pipe = joblib.load(run.model_path)
     X = wide.loc[test[patient_col], features]
     probs = pipe.predict_proba(X)[:, 1]
-    _check_reproduces(run, probs, test[PROB_COL].to_numpy())
-    background = _background(
+    check_reproduces(run, probs, test[PROB_COL].to_numpy())
+    background = sample_background(
         wide.loc[train_ids, features], int(cfg["explain"]["background_size"]), cfg["seed"]
     )
     groups = {prob_column(s): s for s in inputs}

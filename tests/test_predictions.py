@@ -15,6 +15,7 @@ from lungrisk.common.predictions import (
     make_predictions,
     prediction_path,
     predictions_dir,
+    run_name_from_prediction_path,
     save_predictions,
 )
 from lungrisk.common.splits import PatientLeakageError
@@ -149,3 +150,12 @@ def test_prediction_path_and_dir():
         predictions_dir({"paths": {}})
     with pytest.raises(ConfigError, match="predictions_dir"):
         predictions_dir({})
+
+
+def test_run_name_from_prediction_path(tmp_path):
+    path = prediction_path(tmp_path, "20261206-153000_clinical_v2", "clinical")
+    assert run_name_from_prediction_path(path, "clinical") == "20261206-153000_clinical_v2"
+    assert run_name_from_prediction_path("x/r_ct_ct.csv", "ct") == "r_ct"
+    for bad, stage in [("r_ct.csv", "clinical"), ("_ct.csv", "ct"), ("r_ct.txt", "ct")]:
+        with pytest.raises(ValueError, match="not a"):
+            run_name_from_prediction_path(bad, stage)

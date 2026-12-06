@@ -1,0 +1,29 @@
+# Serving: make api (FastAPI; loads the models) and make app (Streamlit; a client of the API)
+#   Another settings file: LUNGRISK_SERVING_CONFIG=path/to.yaml make api
+# Research prototype. Not a medical device; not for clinical use.
+extends: base.yaml
+run_name: serving
+
+serving:
+  # Which trained run of each stage to serve: latest (the newest run of that stage), a
+  # run folder name under reports/runs/, or null (not served). Fusion is only served
+  # when the clinical and CT runs served are the ones it was trained on; otherwise
+  # /health says which run to set here.
+  clinical_run: latest
+  ct_run: latest
+  fusion_run: latest
+
+  # SHAP values per request (clinical, fusion), against a seeded sample of the run's
+  # training patients, as in Stage 4. Needs the run's data (clinical table, the fusion
+  # inputs' prediction files); without it the model predicts but does not explain.
+  explain: true
+  background_size: 200
+
+  ct:
+    device: auto # auto (CUDA if available, else CPU) | cpu | cuda | mps
+    max_upload_mb: 1024 # one scan file, or a .zip of one DICOM series (also its unpacked size)
+    timeout_s: 600 # per scan; lung segmentation on a CPU can take minutes
+    start_timeout_s: 300 # starting the worker: torch, the model, lungmask weights
+    # At start the worker must reproduce the run's saved probabilities for this many
+    # test patients from the preprocessed cache (skipped, with a note, if there is none).
+    verify_patients: 4

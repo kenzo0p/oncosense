@@ -17,8 +17,8 @@ help:
 	@echo "make explain-tabular - Stage 4: SHAP for the clinical and fusion models"
 	@echo "make explain-ct     - Stage 4: Grad-CAM saliency maps for the CT model"
 	@echo "make explain        - both (separate processes: torch and xgboost never mix)"
-	@echo "make api      - run the FastAPI server (uvicorn, reload)"
-	@echo "make app      - run the Streamlit app"
+	@echo "make api      - serve the trained runs in configs/serving.yaml (FastAPI, reload)"
+	@echo "make app      - run the Streamlit app (a client of make api)"
 	@echo "make clean    - remove caches"
 
 install:
@@ -61,7 +61,7 @@ explain-ct:
 explain: explain-tabular explain-ct
 
 api:
-	$(PYTHON) -m uvicorn api.main:app --reload
+	$(PYTHON) -m uvicorn api.main:app --reload --reload-dir api --reload-dir src
 
 app:
 	$(PYTHON) -m streamlit run app/streamlit_app.py

@@ -19,8 +19,8 @@ BE project. This repository starts with the **lung cancer** module (`lungrisk`).
 ```
 data/            raw/ and processed/ (gitignored: never committed)
 src/lungrisk/    the package (clinical, ct, fusion, explain, common)
-api/             FastAPI service
-app/             Streamlit demo
+api/             FastAPI service (serves the trained runs)
+app/             Streamlit app (a client of the API)
 configs/         YAML configs; stage configs `extends: base.yaml`
 notebooks/       exploration only
 tests/           pytest (synthetic data only)
@@ -57,8 +57,8 @@ both in one kernel.
 make lint    # ruff
 make test    # pytest
 make check   # both
-make api     # FastAPI on http://127.0.0.1:8000/docs
-make app     # Streamlit demo
+make api     # FastAPI on http://127.0.0.1:8000/docs (see Serving)
+make app     # Streamlit app on http://localhost:8501, talks to the API
 ```
 
 A training script follows this pattern:
@@ -194,6 +194,40 @@ feature; `figures/importance_*.png`) and `reports/runs/<timestamp>_explain_ct/`
 Per-patient SHAP tables, summary plots, saliency maps and scan overlays go to
 `data/processed/explanations/<run>/` (gitignored). Explanations describe the model,
 not what causes cancer.
+
+## Serving: API and app
+
+`make api` serves the trained runs named in `configs/serving.yaml` (`latest` of each
+stage by default; or a run folder name; or `null` to leave a stage out). `make app`
+starts the Streamlit app, a thin client of the API (`LUNGRISK_API_URL`, default
+http://127.0.0.1:8000): it loads no model itself. Another settings file:
+`LUNGRISK_SERVING_CONFIG=path/to.yaml make api`.
+
+| Endpoint | |
+|---|---|
+| `GET /health` | each stage: available, run, or the reason it is not served |
+| `GET /models` | each served run: inputs, test AUC (95% CI) and Brier, verification status |
+| `GET /models/{stage}/calibration` | the run's test-set calibration plot (PNG) |
+| `POST /predict/clinical` | `{"features": {...}, "explain": true}`: the run's raw input columns; `null` = unknown |
+| `POST /predict/ct` | multipart `file`: `.nii`, `.nii.gz`, `.nrrd`, `.mha`, or a `.zip` of one DICOM series |
+| `POST /predict/fusion` | `{"probabilities": {"clinical": p, "ct": p}}`, from the two endpoints above |
+
+- Inputs go through the same code as in training (pack-years, category handling,
+  imputation; for CT, `preprocess_scan` with the run's saved settings). At start each
+  model must reproduce its run's saved test predictions when the run's data is present
+  (clinical table, the fusion inputs' prediction files, the CT cache); otherwise it is
+  served as `verified: false` (and the tabular models without explanations).
+- Clinical and fusion answers include SHAP values (log-odds) against a seeded sample of
+  the run's training patients, as in Stage 4.
+- Fusion is only served when the clinical and CT runs being served are the ones it was
+  trained on; `/health` says which run to set otherwise.
+- The API process never imports torch: the CT model runs in a separate worker process
+  (see the OpenMP note in Setup). A scan that exceeds `serving.ct.timeout_s` has its
+  worker restarted. With `preprocess.lung_mask: true`, lungmask downloads its weights on
+  the worker's first start.
+- Uploads are written to a temporary folder that is deleted after scoring; file names,
+  values and scans are not logged or stored. Use de-identified research data only.
+- Every response carries the "not for clinical use" disclaimer.
 
 ## Data
 
