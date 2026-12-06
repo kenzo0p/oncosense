@@ -17,7 +17,8 @@ split:
   # ONE patient-level train/test split shared by every stage, so all stages test on the
   # same patients. Create / extend it with `make split` (existing patients never move).
   file: data/processed/splits.csv # gitignored: holds patient IDs
-  test_size: 0.2 # used when the split is first created, and for new patients
+  test_size: 0.15 # used when the split is first created, and for new patients
+  # (Stage 1 takes another 15% of all patients from training for validation: 70/15/15)
   stratify: true # stratify the first split on the patient-level label
 
 evaluation:

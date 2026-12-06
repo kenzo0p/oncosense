@@ -261,7 +261,7 @@ def test_stage_1_2_3_chain_on_one_shared_split(tmp_path_factory):
         "seed": 3,
         "paths": paths,
         "data": {"patient_col": "patient_id", "label_col": "label"},
-        "split": {"file": str(split_file), "test_size": 0.25},
+        "split": {"file": str(split_file), "test_size": 0.25, "val_size": 0.2},
         "cv": {"n_splits": 3},
         "evaluation": {"n_bootstrap": 50},
     }

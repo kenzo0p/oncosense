@@ -244,3 +244,63 @@ def test_fusion_accepts_probability_bounds(tabular):
     model = FusionModel(runs["fusion"], explain=False)
     for p in (0, 1):
         assert 0 < model.predict({"clinical": p, "ct": 0.5}).probability < 1  # clipped logit
+
+
+# --- a Stage 1 run on the schema fields (recalibrated primary model) -------------------
+
+
+@pytest.fixture(scope="module")
+def schema_served(tmp_path_factory):
+    from conftest import make_schema_cohort, stage1_cfg
+
+    root = tmp_path_factory.mktemp("serving_schema")
+    df = make_schema_cohort()
+    df.to_csv(root / "cohort.csv", index=False)
+    cfg = stage1_cfg(root, df, models={"logistic_regression": {"params": {}}})
+    cfg["data"]["clinical_path"] = str(root / "cohort.csv")
+    train_clinical(cfg)
+    model = load_clinical_model(resolve_stage_run(cfg, "clinical"), background_size=50, seed=7)
+    return df, model
+
+
+def _schema_request(model, row):
+    return request_features(row, [f.name for f in model.inputs])
+
+
+def test_schema_run_is_served_recalibrated_and_reproduces_its_test_predictions(schema_served):
+    df, model = schema_served
+    assert model.verified and "Platt-recalibrated" in model.model_type
+    assert "pack_years" not in [f.name for f in model.inputs]
+    test = model.run.predictions.query("split == 'test'").head(20)
+    table = df.set_index("patient_id")
+    for pid, prob in zip(test["patient_id"], test["prob"], strict=True):
+        pred = model.predict(_schema_request(model, table.loc[pid]))
+        assert pred.probability == pytest.approx(prob, abs=1e-9)
+        total = pred.base_value + sum(pred.contributions.values())
+        assert total == pytest.approx(math.log(prob / (1 - prob)), abs=1e-4)
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"bmi": 95.0}, "1 row"),  # outside the run's schema.ranges
+        ({"age": 20}, "1 row"),
+        ({"sex": "M"}, "sex"),
+        ({"copd": 2}, "0 or 1"),
+        ({"education": 9}, "levels"),
+        ({"smoking_status": "never"}, "1 row"),  # with cigarettes per day > 0
+        ({"cigarettes_per_day": -5}, "negative"),
+    ],
+)
+def test_requests_are_checked_against_the_run_schema(schema_served, change, match):
+    df, model = schema_served
+    request = {**_schema_request(model, df.iloc[0]), **change}
+    with pytest.raises(ValueError, match=match):
+        model.predict(request)
+
+
+def test_schema_request_messages_do_not_echo_values(schema_served):
+    df, model = schema_served
+    with pytest.raises(ValueError) as exc:
+        model.predict({**_schema_request(model, df.iloc[0]), "bmi": 93.17})
+    assert "93.17" not in str(exc.value)

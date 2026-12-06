@@ -11,6 +11,9 @@ since it holds patient IDs) with columns ``<patient_col>, split`` (``train`` / `
 
 * First run: stratified split (``split.test_size``, ``seed``) of the union of every
   cohort table the configs point at (``data.clinical_path``, ``data.ct_manifest``).
+  Configs naming different split files (e.g. the synthetic Stage 1 cohort's own file)
+  are split separately. A table whose ID / label columns have other names is read
+  through ``data.columns`` (``{patient_col: <column>, label_col: <column>}``).
 * Later runs never move an existing patient, so a test set stays fixed once used. New
   patients go to test when a seeded hash of their ID is below ``test_size``: stable and
   order-independent, but not stratified.
@@ -155,7 +158,12 @@ def collect_cohort(configs: list[dict[str, Any]]) -> pd.DataFrame:
             if not Path(path).is_file():
                 logger.warning("Skipping %s: %s does not exist", key, path)
                 continue
-            table = read_table(path, patient_col=patient_col)
+            columns = cfg["data"].get("columns") or {}
+            id_col = columns.get(patient_col) or patient_col
+            y_col = columns.get(label_col) or label_col
+            table = read_table(path, patient_col=id_col).rename(
+                columns={id_col: patient_col, y_col: label_col}
+            )
             check_patient_table(table, patient_col=patient_col, label_col=label_col, table=path)
             part = table[[patient_col, label_col]].copy()
             part[label_col] = part[label_col].astype(int)
@@ -215,9 +223,24 @@ def main(argv: list[str] | None = None) -> None:
         f"Default: {' '.join(DEFAULT_CONFIGS)}",
     )
     args = parser.parse_args(argv)
-    table = make_split([load_config(p) for p in (args.config or DEFAULT_CONFIGS)])
-    counts = table[SPLIT_COL].value_counts()
-    print(f"{counts.get(TRAIN, 0)} train / {counts.get(TEST, 0)} test patients")
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for path in args.config or DEFAULT_CONFIGS:
+        cfg = load_config(path)
+        groups.setdefault(str(cfg["split"]["file"]), []).append(cfg)
+    done = 0
+    for split_file, configs in groups.items():
+        try:
+            table = make_split(configs)
+        except FileNotFoundError as exc:
+            if len(groups) == 1:
+                raise
+            logger.warning("Skipping split file %s: %s", split_file, exc)
+            continue
+        done += 1
+        counts = table[SPLIT_COL].value_counts()
+        print(f"{split_file}: {counts.get(TRAIN, 0)} train / {counts.get(TEST, 0)} test patients")
+    if not done:
+        raise FileNotFoundError("No cohort tables found for any split file")
 
 
 if __name__ == "__main__":

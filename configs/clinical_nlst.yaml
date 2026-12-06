@@ -1,0 +1,46 @@
+# Stage 1 on a real clinical table, e.g. the NLST participant file (CDAS). Template: fill
+# in every null from the dataset's data dictionary; no code changes are needed.
+#   make split CLINICAL_CONFIG=configs/clinical_nlst.yaml
+#   make train-clinical CLINICAL_CONFIG=configs/clinical_nlst.yaml
+# Record the dataset version and its data-use terms in the README.
+extends: clinical.yaml
+run_name: clinical_stage1_nlst
+
+data:
+  source: table
+  clinical_path: null # e.g. data/raw/nlst/<participant file>.csv (gitignored)
+  # Schema field (lungrisk/clinical/features.py) -> column name in the table. Also map the
+  # patient ID and the 0/1 label (data.patient_col / data.label_col). null = not in the
+  # table: training stops if a configured feature is missing.
+  columns:
+    patient_id: null
+    label: null # define the outcome (e.g. lung cancer within 6 years) and document it
+    age: null
+    sex: null
+    race_ethnicity: null
+    education: null
+    bmi: null # or derive.bmi_from
+    copd: null
+    personal_cancer_history: null
+    family_history_lung_cancer: null
+    smoking_status: null
+    cigarettes_per_day: null
+    smoking_duration: null
+    years_since_quitting: null # or derive.years_since_quitting_from
+  # Coded values in the table -> schema values. Unmapped values that are not already
+  # valid schema values stop training (they are listed in the error).
+  values:
+    sex: {} # -> male / female
+    race_ethnicity: {} # -> white, black, hispanic, asian, american_indian_alaska_native,
+    #                     native_hawaiian_pacific_islander, other
+    education: {} # -> 1-6 (see the schema)
+    copd: {} # -> 0 / 1
+    personal_cancer_history: {}
+    family_history_lung_cancer: {}
+    smoking_status: {} # -> never / former / current
+  derive:
+    bmi_from: null # {weight: <col>, height: <col>, units: imperial (lb, in) | metric (kg, cm)}
+    years_since_quitting_from: null # {age_at_quit: <col>}: age - age at quitting, former only
+
+split:
+  file: data/processed/splits.csv # the split shared with Stage 2 (same patients)

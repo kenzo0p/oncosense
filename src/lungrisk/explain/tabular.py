@@ -49,8 +49,9 @@ from matplotlib.figure import Figure
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 
-from lungrisk.clinical.data import load_clinical_table, prepare_clinical_frame
+from lungrisk.clinical.data import load_source_table, prepare_clinical_frame
 from lungrisk.clinical.features import feature_groups
+from lungrisk.clinical.model import PlattCalibrated
 from lungrisk.common.config import load_config
 from lungrisk.common.log import get_logger
 from lungrisk.common.predictions import OOF, PROB_COL, SPLIT_COL, TEST, load_predictions
@@ -149,6 +150,11 @@ def explain_pipeline(
     if background.empty or X.empty:
         raise ValueError("Background and explained rows must not be empty")
     pre, model = pipe[:-1], pipe[-1]
+    # A Platt-recalibrated model is a linear map of its estimator's log-odds
+    # (intercept + slope * margin): explain the estimator, then apply the same map.
+    slope, shift = 1.0, 0.0
+    if isinstance(model, PlattCalibrated):
+        slope, shift, model = model.slope_, model.intercept_, model.estimator
     # Feed the model what it was fitted on (a DataFrame only if the preprocessing returns
     # one); the frames are for column names.
     bg_in, x_in = pre.transform(background), pre.transform(X)
@@ -167,11 +173,11 @@ def explain_pipeline(
         raise TypeError(f"No SHAP explainer set up for {type(model).__name__}")
 
     explanation = explainer(x_in)
-    values = pd.DataFrame(np.asarray(explanation.values), index=X.index, columns=xt.columns)
-    base = np.ravel(np.asarray(explanation.base_values, dtype=float))
+    values = slope * pd.DataFrame(np.asarray(explanation.values), index=X.index, columns=xt.columns)
+    base = shift + slope * np.ravel(np.asarray(explanation.base_values, dtype=float))
     if not np.allclose(base, base[0]):
         raise RuntimeError("SHAP base value differs between rows")
-    margin = np.asarray(margin, dtype=float)
+    margin = shift + slope * np.asarray(margin, dtype=float)
     if not np.allclose(base[0] + values.sum(axis=1).to_numpy(), margin, rtol=1e-4, atol=1e-4):
         raise RuntimeError("SHAP values do not add up to the model output")
     if groups is not None:
@@ -210,11 +216,7 @@ def explain_clinical(
     scfg, feats = run.config, run.config["features"]
     numeric, categorical = list(feats.get("numeric") or []), list(feats.get("categorical") or [])
     feature_cols = numeric + categorical
-    raw = (
-        df
-        if df is not None
-        else load_clinical_table(scfg["data"]["clinical_path"], patient_col=patient_col)
-    )
+    raw, _ = load_source_table(scfg, df)  # the run's data source, mapped to the schema
     frame = prepare_clinical_frame(
         raw,
         patient_col=patient_col,

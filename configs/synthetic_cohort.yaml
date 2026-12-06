@@ -1,0 +1,93 @@
+# Marginal distributions of the synthetic Stage 1 development cohort
+# (lungrisk/clinical/synthetic.py). SYNTHETIC DATA FOR PIPELINE TESTING ONLY.
+#
+# Every figure is a count printed in the "Total" column of:
+#   Aberle DR, Adams AM, Berg CD, et al. Baseline characteristics of participants in the
+#   randomized National Lung Screening Trial. J Natl Cancer Inst. 2010;102(23):1771-1779.
+#   doi:10.1093/jnci/djq434 (PMID 21119104), PMCID PMC2994863.
+# Rows for missing / "other" / out-of-eligibility values are left out and the remaining
+# counts renormalised. Fields are drawn independently: the cohort matches the marginals
+# only, not their correlations (beyond the logical constraints in synthetic.py).
+# Table 5 values (copd, personal_cancer_history, family_history_lung_cancer) were read
+# from a text extraction of the article; check them against the PDF before relying on
+# them.
+
+fields:
+  age: # Table 2 "Age at randomization": <55 y (5), >74 y (4), missing (3) left out
+    kind: bands # [first, last] whole years, count; uniform within a band
+    bands: [[55, 59, 22861], [60, 64, 16368], [65, 69, 9518], [70, 74, 4697]]
+  sex: # Table 2 "Sex"
+    kind: categories
+    counts: {male: 31533, female: 21923}
+  race: # Table 2 "Race": more than one race (679), missing (372) left out
+    kind: categories
+    counts:
+      white: 48549
+      black_or_african_american: 2378
+      asian: 1095
+      american_indian_or_alaskan_native: 190
+      native_hawaiian_or_other_pacific_islander: 193
+    to_schema: # race_ethnicity level of the schema
+      white: white
+      black_or_african_american: black
+      asian: asian
+      american_indian_or_alaskan_native: american_indian_alaska_native
+      native_hawaiian_or_other_pacific_islander: native_hawaiian_pacific_islander
+  hispanic: # Table 2 "Hispanic ethnicity": missing (401) left out; Hispanic overrides race
+    kind: proportion
+    count: 935 # Hispanic or Latino
+    of: 53055 # 935 + 52 120 neither Hispanic nor Latino
+  education: # Table 2 "Educational status": other (468), missing (278) left out
+    kind: categories
+    counts:
+      grade_8_or_less: 755
+      grade_9_to_11: 2497
+      high_school_or_ged: 12711
+      post_high_school_training: 7494 # excluding college
+      associate_degree_or_some_college: 12414
+      bachelors_degree: 8948
+      graduate_school: 7891
+    to_schema: # education level 1-6 of the schema
+      grade_8_or_less: 1
+      grade_9_to_11: 1
+      high_school_or_ged: 2
+      post_high_school_training: 3
+      associate_degree_or_some_college: 4
+      bachelors_degree: 5
+      graduate_school: 6
+  bmi: # Table 2 "CDC categories" (kg/m^2): missing (338) left out
+    kind: lognormal_from_bands # log-normal fitted to the share below each cut point
+    cuts: [18.5, 25, 30] # underweight <18.5, normal 18.5-24.9, overweight 25-29.9, obese >=30
+    counts: [497, 14848, 22756, 15017]
+  copd: # Table 5 "Chronic bronchitis, emphysema, or COPD"
+    kind: proportion
+    count: 9326
+    of: 53456
+  personal_cancer_history: # Table 5 "Any of the above cancers" (prior malignancies listed there)
+    kind: proportion
+    count: 2267
+    of: 53456
+  family_history_lung_cancer: # Table 5 "Any first-degree relative" with lung cancer
+    kind: proportion
+    count: 11621
+    of: 53456
+  smoking_status: # Table 2 "Smoking status"
+    kind: categories
+    counts: {current: 25779, former: 27677}
+  cigarettes_per_day: # Table 3 "No. of cigarettes smoked per day"
+    kind: lognormal_from_quartiles # median and q3/q1 ratio matched; clipped to [min, max]
+    q1: 20.0
+    median: 25.0
+    q3: 35.0
+    min: 10
+    max: 258
+  smoking_duration: # Table 3 "No. of years of smoking"
+    kind: normal_from_quartiles
+    q1: 39.0
+    median: 43.0
+    q3: 47.0
+    min: 10
+    max: 70
+  years_since_quitting: # Table 2, former smokers; missing (121) left out. Current smokers: 0
+    kind: bands # whole years: quit within 4 y (0-3), 4-9.9 y (4-9), 10-15 y (10-15)
+    bands: [[0, 3, 7891], [4, 9, 9243], [10, 15, 10422]]

@@ -167,3 +167,50 @@ def test_cli(tmp_path, capsys):
     main(["--config", str(tmp_path / "clinical.yaml"), "--config", str(tmp_path / "ct.yaml")])
     assert "train /" in capsys.readouterr().out
     assert (tmp_path / "splits.csv").exists()
+
+
+def test_collect_cohort_reads_mapped_id_and_label_columns(tmp_path):
+    raw = cohort(20).rename(columns={"pid": "SUBJECT", "y": "CANCER"})
+    raw["SUBJECT"] = [f"00{i}" for i in range(20)]  # read as text, zeros kept
+    raw.to_csv(tmp_path / "raw.csv", index=False)
+    cfg = {
+        "seed": 5,
+        "data": {
+            "patient_col": "pid",
+            "label_col": "y",
+            "clinical_path": str(tmp_path / "raw.csv"),
+            "columns": {"pid": "SUBJECT", "y": "CANCER", "age": "AGE"},
+        },
+        "split": {"file": str(tmp_path / "s.csv"), "test_size": 0.25},
+    }
+    table = collect_cohort([cfg])
+    assert list(table.columns) == ["pid", "y"]
+    assert table["pid"].tolist() == raw["SUBJECT"].tolist()
+
+
+def test_cli_writes_one_split_file_per_group_and_skips_empty_groups(tmp_path, capsys):
+    write_configs(tmp_path, cohort(40), cohort(20).assign(ct_path="x"))  # CT ids: a subset
+    other = cohort(30, start=500)
+    other.to_csv(tmp_path / "other.csv", index=False)
+    (tmp_path / "other.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "extends": "base.yaml",
+                "data": {"clinical_path": str(tmp_path / "other.csv")},
+                "split": {"file": str(tmp_path / "splits_other.csv")},
+            }
+        )
+    )
+    paths = [str(tmp_path / n) for n in ("clinical.yaml", "ct.yaml", "other.yaml")]
+    main([arg for p in paths for arg in ("--config", p)])
+    main_split = load_split(tmp_path / "splits.csv", patient_col="pid")
+    other_split = load_split(tmp_path / "splits_other.csv", patient_col="pid")
+    assert set(other_split["pid"]) == set(other["pid"])  # only its own cohort
+    assert set(main_split["pid"]).isdisjoint(other_split["pid"])
+    assert len(main_split) == 40
+    assert capsys.readouterr().out.count("train /") == 2
+
+    (tmp_path / "other.csv").unlink()  # a group without tables is skipped
+    main([arg for p in paths for arg in ("--config", p)])
+    with pytest.raises(FileNotFoundError, match="No cohort tables"):
+        main(["--config", str(tmp_path / "other.yaml")])

@@ -52,8 +52,10 @@ make lint      # ruff check + ruff format --check
 make format    # auto-fix and reformat
 make test      # pytest
 make check     # lint + test (run before every commit)
+make synthetic-clinical  # synthetic Stage 1 cohort (pipeline testing only; needs PLCOm2012)
 make split           # create / extend the shared train/test patient split (run first)
-make train-clinical  # Stage 1: CV + held-out test, writes reports/runs/...
+make train-clinical  # Stage 1: 3 models vs PLCOm2012, writes reports/stage1_metrics.csv
+                     # (CLINICAL_CONFIG=configs/<copy of clinical_nlst.yaml> for real data)
 make preprocess-ct   # Stage 2: cache lung-masked, windowed, resized volumes
 make train-ct        # Stage 2: train/val/test, writes reports/runs/...
 make train-fusion    # Stage 3: stack Stage 1 + 2 predictions, writes reports/runs/...

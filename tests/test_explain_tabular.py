@@ -147,3 +147,35 @@ def test_cli(trained, tmp_path, capsys):
     main(["--config", str(path)])
     out = capsys.readouterr().out
     assert "num_signal" in out and "mean |SHAP|" in out and "not clinical causes" in out
+
+
+@pytest.mark.parametrize("model_type", ["logistic_regression", "xgboost"])
+def test_recalibrated_model_values_add_up_to_its_log_odds(model_type):
+    """A Platt-recalibrated Stage 1 model is explained on its recalibrated log-odds."""
+    from lungrisk.clinical.model import build_pipeline, recalibrate
+    from lungrisk.explain.tabular import explain_pipeline
+
+    if model_type == "xgboost":
+        pytest.importorskip("xgboost")
+    df = make_clinical_df()
+    cols = ["num_signal", "num_noise", "cat_a"]
+    params = {"n_estimators": 20} if model_type == "xgboost" else {}
+    cfg = {
+        "seed": 0,
+        "features": {"numeric": cols[:2], "categorical": cols[2:]},
+        "model": {"type": model_type, "params": params},
+    }
+    fit, val, test = df.iloc[:150], df.iloc[150:250], df.iloc[250:]
+    base = build_pipeline(cfg).fit(fit[cols], fit["label"])
+    pipe = recalibrate(base, val[cols], val["label"])
+    assert pipe.named_steps["model"].slope_ != pytest.approx(1.0)  # a real transform
+
+    shap_values = explain_pipeline(pipe, fit[cols], test[cols])
+    p = pipe.predict_proba(test[cols])[:, 1]
+    np.testing.assert_allclose(shap_values.margin, logit(p), rtol=1e-5, atol=1e-5)
+    total = shap_values.base_value + shap_values.values.sum(axis=1)
+    np.testing.assert_allclose(total, logit(p), rtol=1e-4, atol=1e-4)
+    # the recalibration rescales every SHAP value of the wrapped model by its slope
+    plain = explain_pipeline(base, fit[cols], test[cols])
+    slope = pipe.named_steps["model"].slope_
+    np.testing.assert_allclose(shap_values.values, slope * plain.values, rtol=1e-6, atol=1e-9)

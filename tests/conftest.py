@@ -101,13 +101,145 @@ def clinical_cfg(tmp_path, clinical_df) -> dict:
             "predictions_dir": str(tmp_path / "predictions"),
         },
         "data": {"patient_col": "patient_id", "label_col": "label"},
-        "split": {"file": str(split_file), "test_size": 0.25, "stratify": True},
+        "split": {"file": str(split_file), "test_size": 0.25, "val_size": 0.2, "stratify": True},
         "cv": {"n_splits": 3},
         "evaluation": {"n_bootstrap": 200, "ci_level": 0.95, "calibration_bins": 5},
         "features": {"numeric": ["num_signal", "num_noise"], "categorical": ["cat_a"]},
         "preprocess": {"missing_indicator": True},
         "model": {"type": "logistic_regression", "params": {}},
     }
+
+
+# --- Stage 1 with the schema fields and a stand-in for PLCOm2012 ------------------------
+
+# ARBITRARY coefficients in the PLCOm2012 term forms, chosen so expected values are easy to
+# compute by hand. NOT the published PLCOm2012 values; no medical meaning. The published
+# ones go only in configs/plcom2012.yaml (pasted from the paper).
+FAKE_PLCOM2012 = {
+    "intercept": -2.0,
+    "terms": {
+        "age": {"form": "centred", "coefficient": 0.1, "centre": 60},
+        "race_ethnicity": {
+            "form": "category",
+            "coefficients": {
+                "white": 0.0,
+                "black": 0.5,
+                "hispanic": -0.3,
+                "asian": -0.4,
+                "american_indian_alaska_native": 0.2,
+                "native_hawaiian_pacific_islander": 0.3,
+            },
+        },
+        "education": {"form": "centred", "coefficient": -0.2, "centre": 4},
+        "bmi": {"form": "centred", "coefficient": -0.1, "centre": 25},
+        "copd": {"form": "indicator", "coefficient": 0.3},
+        "personal_cancer_history": {"form": "indicator", "coefficient": 0.4},
+        "family_history_lung_cancer": {"form": "indicator", "coefficient": 0.6},
+        "smoking_status": {"form": "category", "coefficients": {"current": 0.7, "former": 0.0}},
+        "cigarettes_per_day": {
+            "form": "power",
+            "coefficient": -1.0,
+            "scale": 10,
+            "exponent": -1,
+            "centre": 0.5,
+        },
+        "smoking_duration": {"form": "centred", "coefficient": 0.02, "centre": 40},
+        "years_since_quitting": {"form": "centred", "coefficient": -0.05, "centre": 10},
+    },
+}
+
+# Arbitrary test bounds for every numeric schema field; not clinical limits.
+TEST_SCHEMA_RANGES = {
+    "age": [40, 90],
+    "bmi": [10, 70],
+    "cigarettes_per_day": [1, 300],
+    "smoking_duration": [1, 80],
+    "years_since_quitting": [0, 40],
+}
+
+
+def write_fake_plcom2012(path) -> str:
+    import yaml
+
+    path.write_text(yaml.safe_dump(FAKE_PLCOM2012, sort_keys=False), encoding="utf-8")
+    return str(path)
+
+
+def synthetic_marginals() -> dict:
+    """The repository's NLST marginals (configs/synthetic_cohort.yaml; not data/)."""
+    from pathlib import Path
+
+    import yaml
+
+    path = Path(__file__).resolve().parents[1] / "configs" / "synthetic_cohort.yaml"
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def make_schema_cohort(n: int = 800, *, seed: int = 11) -> pd.DataFrame:
+    """Synthetic people in schema fields, outcomes from the FAKE PLCOm2012 stand-in.
+
+    The intercept (-3, arbitrary) gives about 1 positive in 6: imbalanced, yet enough
+    positives in a small cohort for stable tests.
+    """
+    from lungrisk.clinical.plco import PLCOm2012
+    from lungrisk.clinical.synthetic import generate_cohort
+
+    model = PLCOm2012.from_config({**FAKE_PLCOM2012, "intercept": -3.0})
+    return generate_cohort(synthetic_marginals(), model, n=n, seed=seed)
+
+
+def stage1_cfg(root, cohort: pd.DataFrame, *, models=None, **overrides) -> dict:
+    """Schema-based Stage 1 config (three models, PLCOm2012 stand-in) writing under root."""
+    split_file = write_split(root / "splits.csv", cohort, test_size=0.15)
+    cfg = {
+        "seed": 7,
+        "run_name": "clinical_stage1_test",
+        "paths": {
+            "reports_dir": str(root / "reports"),
+            "models_dir": str(root / "models"),
+            "predictions_dir": str(root / "predictions"),
+        },
+        "data": {"patient_col": "patient_id", "label_col": "label", "source": "table"},
+        "split": {"file": str(split_file), "test_size": 0.15, "val_size": 0.15, "stratify": True},
+        "schema": {"ranges": TEST_SCHEMA_RANGES, "out_of_range": "raise"},
+        "cv": {"n_splits": 3},
+        "evaluation": {
+            "n_bootstrap": 100,
+            "ci_level": 0.95,
+            "calibration_bins": 10,
+            "comparison_csv": str(root / "reports" / "stage1_metrics.csv"),
+        },
+        "features": {
+            "numeric": [
+                "age",
+                "education",
+                "bmi",
+                "copd",
+                "cigarettes_per_day",
+                "smoking_duration",
+                "years_since_quitting",
+                "pack_years",
+            ],
+            "categorical": ["sex", "race_ethnicity", "smoking_status"],
+            "pack_years_from": {
+                "cigarettes_per_day": "cigarettes_per_day",
+                "years_smoked": "smoking_duration",
+            },
+        },
+        "preprocess": {"missing_indicator": True},
+        "models": models
+        or {
+            "logistic_regression": {"params": {}},
+            "xgboost": {"params": {"n_estimators": 30, "max_depth": 2}},
+            "mlp": {"params": {"hidden_layer_sizes": [8], "max_iter": 1000}},
+        },
+        "class_weight": "balanced",
+        "recalibrate": "sigmoid",
+        "primary_model": "auto",
+        "plcom2012": {"config": write_fake_plcom2012(root / "plcom2012.yaml")},
+    }
+    cfg.update(overrides)
+    return cfg
 
 
 def train_tabular_stages(root, clinical_df: pd.DataFrame, *, model_type="logistic_regression"):
@@ -129,7 +261,7 @@ def train_tabular_stages(root, clinical_df: pd.DataFrame, *, model_type="logisti
         "seed": 7,
         "paths": paths,
         "data": {"patient_col": "patient_id", "label_col": "label"},
-        "split": {"file": str(split_file), "test_size": 0.25, "stratify": True},
+        "split": {"file": str(split_file), "test_size": 0.25, "val_size": 0.2, "stratify": True},
         "evaluation": {"n_bootstrap": 50, "ci_level": 0.95, "calibration_bins": 5},
         "cv": {"n_splits": 3},
     }
@@ -277,7 +409,7 @@ def train_serving_stages(root, n: int = 60):
             "explanations_dir": str(root / "explanations"),
         },
         "data": {"patient_col": "patient_id", "label_col": "label"},
-        "split": {"file": str(split_file), "test_size": 0.25, "stratify": True},
+        "split": {"file": str(split_file), "test_size": 0.25, "val_size": 0.2, "stratify": True},
         "evaluation": {"n_bootstrap": 50, "ci_level": 0.95, "calibration_bins": 5},
         "cv": {"n_splits": 3},
     }

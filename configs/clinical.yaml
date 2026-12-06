@@ -1,31 +1,91 @@
-# Stage 1: clinical / tabular risk model
-#   make train-clinical   (= python -m lungrisk.clinical.train --config configs/clinical.yaml)
+# Stage 1: clinical / tabular risk models compared with PLCOm2012
+#   make synthetic-clinical   (once: write the synthetic development cohort)
+#   make split                (once: test patients for every split file)
+#   make train-clinical       (= python -m lungrisk.clinical.train --config configs/clinical.yaml)
+# Real data (e.g. NLST): copy configs/clinical_nlst.yaml and run
+#   make split CLINICAL_CONFIG=... && make train-clinical CLINICAL_CONFIG=...
 extends: base.yaml
-run_name: clinical_baseline
+run_name: clinical_stage1
 
 data:
-  # One row per patient: data.patient_col, data.label_col (0/1) and the feature columns.
-  clinical_path: data/raw/clinical.csv
+  # synthetic: the development cohort written by `make synthetic-clinical` (fields already
+  #            named as in the schema). table: any CSV/Parquet, mapped with columns/values.
+  source: synthetic
+  clinical_path: data/processed/synthetic/clinical_synthetic.csv # gitignored
+  columns: {} # schema field -> column in the table, where the names differ
+  values: {} # schema field -> {value in the table: schema value}, for coded fields
+  derive: {} # optional: bmi_from, years_since_quitting_from (see clinical_nlst.yaml)
+
+synthetic: # `make synthetic-clinical` (data.source: synthetic only)
+  n: 20000
+  marginals: configs/synthetic_cohort.yaml # cited NLST baseline figures
+
+split:
+  # Synthetic patients get their own split file, so they never enter the real cohort's
+  # shared split (data/processed/splits.csv). Test = split.test_size of all patients.
+  file: data/processed/splits_synthetic.csv
+  val_size: 0.15 # of ALL patients, taken from the training patients: 70/15/15
+
+schema:
+  # Allowed range per numeric field (lungrisk/clinical/features.py). A null bound for a
+  # field present in the table stops training until it is set with a source. Logical
+  # checks (non-negative, smoking history consistent with status and age) always apply.
+  ranges:
+    # NLST eligibility: aged 55-74 at randomization; former smokers quit within 15 years.
+    # Aberle DR, et al. J Natl Cancer Inst. 2010;102(23):1771-1779. doi:10.1093/jnci/djq434
+    age: [55, 74]
+    years_since_quitting: [0, 15]
+    # Minimum and maximum reported in NLST (same paper, Table 3).
+    cigarettes_per_day: [10, 258]
+    smoking_duration: [10, 70]
+    # No sourced limits yet: set them (with a citation) before training.
+    bmi: [null, null]
+  out_of_range: raise # raise | drop (drop rows outside a range; the count is logged)
 
 features:
-  # Column names from the chosen dataset. Left empty until the dataset is chosen;
-  # training refuses to run without features.
-  numeric: []
-  categorical: []
-  # Optional: derive a "pack_years" column (USPSTF 2021 definition, see
-  # lungrisk/clinical/transforms.py), then list pack_years under numeric. Example:
-  #   pack_years_from: {cigarettes_per_day: cigs_per_day, years_smoked: smoking_years}
-  pack_years_from: null
+  # Schema field names (pack_years is derived from cigarettes_per_day x smoking_duration).
+  numeric:
+    - age
+    - education
+    - bmi
+    - copd
+    - personal_cancer_history
+    - family_history_lung_cancer
+    - cigarettes_per_day
+    - smoking_duration
+    - years_since_quitting
+    - pack_years
+  categorical: [sex, race_ethnicity, smoking_status]
+  pack_years_from: {cigarettes_per_day: cigarettes_per_day, years_smoked: smoking_duration}
 
 preprocess:
   missing_indicator: true # add a 0/1 "was missing" column per numeric feature
 
-cv:
-  n_splits: 5 # patient-grouped, stratified folds within the training patients
+models: # all fitted on the training patients; random_state always comes from `seed`
+  logistic_regression:
+    params: {C: 1.0}
+  xgboost:
+    params: {n_estimators: 300, max_depth: 3, learning_rate: 0.05, subsample: 0.8,
+             colsample_bytree: 0.8}
+  mlp: # sklearn MLPClassifier (no torch in tabular code, see CLAUDE.md)
+    params: {hidden_layer_sizes: [32, 16], alpha: 0.001, max_iter: 300,
+             early_stopping: true, validation_fraction: 0.1}
 
-model:
-  type: logistic_regression # logistic_regression | xgboost
-  params: {} # passed to the estimator; random_state always comes from `seed`
-  # xgboost example:
-  #   type: xgboost
-  #   params: {n_estimators: 300, max_depth: 3, learning_rate: 0.05}
+class_weight: balanced # balanced | null. Weights on training patients only (no resampling)
+recalibrate: sigmoid # sigmoid (Platt scaling on the validation patients) | null
+
+# The model saved for Stage 3, the API and SHAP: auto = best validation AUC among
+# logistic_regression and xgboost (the models Stage 4 can explain), recalibrated if
+# `recalibrate` is set; or a name such as xgboost / xgboost_recalibrated.
+primary_model: auto
+
+cv:
+  n_splits: 5 # out-of-fold predictions of the primary model for Stage 3
+
+plcom2012:
+  config: configs/plcom2012.yaml # compared with every model on the same patients
+
+evaluation:
+  n_bootstrap: 1000
+  calibration_bins: 10
+  comparison_csv: reports/stage1_metrics.csv # aggregates only; also saved in the run folder

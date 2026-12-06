@@ -1,0 +1,68 @@
+# PLCOm2012: 6-year lung cancer probability for ever-smokers.
+#
+# Source: Tammemägi MC, Katki HA, Hocking WG, Church TR, Caporaso N, Kvale PA,
+#   Chaturvedi AK, Silvestri GA, Riley TL, Commins J, Berg CD. Selection criteria for
+#   lung-cancer screening. N Engl J Med. 2013;368(8):728-736.
+#   doi:10.1056/NEJMoa1211776 (PMID 23425165)
+#
+# PASTE EVERY VALUE FROM THE PAPER. Nothing here may be guessed (CLAUDE.md). While any
+# value is null, lungrisk.clinical.plco refuses to compute a probability, and the
+# synthetic cohort (outcomes drawn from this model) cannot be generated.
+#
+#   logit       = intercept + sum of the terms below
+#   probability = 1 / (1 + exp(-logit))
+#
+# Term forms (lungrisk/clinical/plco.py), x = the schema field of the same name
+# (lungrisk/clinical/features.py):
+#   centred:   coefficient * (x - centre)
+#   indicator: coefficient * x                      (x is 0/1)
+#   power:     coefficient * ((x / scale) ** exponent - centre)
+#   category:  coefficients[x]                      (give the reference group 0)
+# Change a term's form if the paper defines that predictor differently.
+
+intercept: null
+
+terms:
+  age: {form: centred, coefficient: null, centre: null} # years
+  race_ethnicity:
+    form: category
+    # Keys must be race_ethnicity levels of the schema. Check the groups against the
+    # paper; remove or add keys if they differ. Set the reference group to 0.
+    coefficients:
+      white: null
+      black: null
+      hispanic: null
+      asian: null
+      american_indian_alaska_native: null
+      native_hawaiian_pacific_islander: null
+  education: {form: centred, coefficient: null, centre: null} # level 1-6, see the schema
+  bmi: {form: centred, coefficient: null, centre: null} # kg/m^2
+  copd: {form: indicator, coefficient: null}
+  personal_cancer_history: {form: indicator, coefficient: null}
+  family_history_lung_cancer: {form: indicator, coefficient: null}
+  smoking_status:
+    form: category
+    coefficients: {current: null, former: null} # set the reference group to 0
+  cigarettes_per_day: {form: power, coefficient: null, scale: null, exponent: null, centre: null}
+  smoking_duration: {form: centred, coefficient: null, centre: null} # years smoked
+  years_since_quitting: {form: centred, coefficient: null, centre: null} # 0 for current smokers
+
+# One person and the probability the paper (or its published calculator) gives for them.
+# tests/test_clinical_plco.py checks the implementation against it; the test is skipped
+# until every value below is set.
+worked_example:
+  source: null # where the example comes from (table / page / calculator)
+  inputs:
+    age: null
+    race_ethnicity: null
+    education: null
+    bmi: null
+    copd: null
+    personal_cancer_history: null
+    family_history_lung_cancer: null
+    smoking_status: null
+    cigarettes_per_day: null
+    smoking_duration: null
+    years_since_quitting: null
+  probability: null # 6-year probability as a fraction (e.g. 0.0151 for 1.51%)
+  tolerance: null # half a unit of the last digit the source reports (e.g. 0.00005)

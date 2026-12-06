@@ -89,31 +89,114 @@ make split
 
 It reads every cohort table the stage configs point at (`data.clinical_path`,
 `data.ct_manifest`), and on the first run makes a stratified split of all patients
-(`split.test_size`, `seed`). Running it again only assigns patients that are new;
-nobody already assigned ever moves. Training refuses to run on patients missing from the
-file. Delete the file to re-split only while no model has been evaluated on test.
+(`split.test_size`, 15%, `seed`). Configs that name another `split.file` get their own
+file (the synthetic Stage 1 cohort uses `data/processed/splits_synthetic.csv`).
+Running it again only assigns patients that are new; nobody already assigned ever moves.
+Training refuses to run on patients missing from the file. Delete the file to re-split
+only while no model has been evaluated on test.
 
 ## Stage 1: clinical model
 
-`lungrisk.clinical` trains a tabular risk model from one row per patient.
+`lungrisk.clinical` trains three tabular risk models (logistic regression, XGBoost, an
+MLP) and compares them with PLCOm2012 on the same patients.
 
-1. Put the table at `data/raw/clinical.csv` (or `.parquet`) with a patient ID column, a 0/1
-   label column and the feature columns.
-2. List the feature columns in `configs/clinical.yaml` (`features.numeric`,
-   `features.categorical`; optionally `pack_years_from` to derive pack-years).
-3. `make split` (once; again after adding patients), then `make train-clinical`
+### Input schema
 
-What it does: takes train/test from the shared split, runs patient-grouped
-5-fold CV inside train (`cv_oof` metrics, for model choices), refits on all training
-patients and scores the test patients once (`test` metrics). Preprocessing (median
-imputation with missing indicators, scaling, one-hot) is fitted inside each fold.
-Models: `logistic_regression` (default) or `xgboost`. Outputs:
+Every Stage 1 table is mapped to one schema (`clinical/features.py`): `age`, `sex`,
+`race_ethnicity`, `education` (levels 1-6), `bmi`, `copd`, `personal_cancer_history`,
+`family_history_lung_cancer`, `smoking_status` (never / former / current),
+`cigarettes_per_day`, `smoking_duration` (years smoked), `years_since_quitting` (0 for
+current smokers). `pack_years` is derived from cigarettes per day x years smoked.
 
-- `reports/runs/<timestamp>_clinical_baseline/`: `metrics.json` (AUC + 95% CI, Brier),
-  `figures/calibration_{cv_oof,test}.png`, `config.yaml`, `artifacts.json`, `run.log`
-- `models/<same run name>/model.joblib` (gitignored)
-- `data/processed/predictions/<same run name>_clinical.csv` (gitignored): out-of-fold
-  probabilities for the training patients and test probabilities, the Stage 3 input
+Checks: codings (categories, 0/1 flags, levels) and logic (no negative values, smoking
+history consistent with status and age) always apply. `schema.ranges` in the config
+gives the allowed range of each numeric field. Every bound needs a cited source; a `null`
+bound stops training until it is set. `schema.out_of_range` either raises or drops the
+failing rows (the count is logged). The API applies the same checks to requests.
+
+### Data source (config only)
+
+`data.source` in the config picks the table:
+
+- `synthetic`: the development cohort below, already in schema names.
+- `table`: any CSV / Parquet file. `data.columns` maps schema fields (and the ID / label
+  columns) to the table's column names. `data.values` recodes coded values, e.g.
+  `sex: {1: male, 2: female}`. `data.derive` can compute `bmi` from weight and height
+  (imperial or metric) and `years_since_quitting` from the age at quitting.
+
+`configs/clinical_nlst.yaml` is the template for NLST: fill in the column names and
+codes from the NLST data dictionary, then run every command with
+`CLINICAL_CONFIG=configs/clinical_nlst.yaml`. No code changes are needed.
+
+### Synthetic development cohort
+
+```bash
+make synthetic-clinical   # 20 000 people -> data/processed/synthetic/clinical_synthetic.csv
+```
+
+**For pipeline testing only:** these people do not exist, and results on them only show
+that the code runs. Each field is drawn independently from the baseline counts of the
+National Lung Screening Trial: Aberle DR et al., *J Natl Cancer Inst* 2010;102(23):1771-1779,
+doi:10.1093/jnci/djq434. Every count is cited in `configs/synthetic_cohort.yaml`. The
+outcome is drawn from the PLCOm2012 probability, so the cohort needs the coefficients
+first. An existing file is never overwritten without `--force`. Synthetic patients use
+their own split file, `data/processed/splits_synthetic.csv`, so they never mix with real
+patients.
+
+### PLCOm2012
+
+`clinical/plco.py` implements the model of Tammemägi MC et al., *Selection criteria for
+lung-cancer screening*, N Engl J Med 2013;368(8):728-736, doi:10.1056/NEJMoa1211776.
+The coefficients and centring constants are **not** in the code. Paste them from the
+paper into `configs/plcom2012.yaml`; until then every value is `null` and anything that
+needs the model stops with a list of the missing values. Also paste one worked example
+(`worked_example`): `tests/test_clinical_plco.py::test_worked_example_from_the_paper`
+checks it and is skipped until it is filled in. PLCOm2012 is defined for ever-smokers
+only: never smokers, missing inputs or a group without a coefficient get no
+probability, and the comparison table counts them in `n_not_applicable`.
+
+### Training and evaluation
+
+```bash
+make synthetic-clinical   # once (synthetic source only)
+make split                # once; again after adding patients
+make train-clinical       # CLINICAL_CONFIG=... for another config
+```
+
+1. The test patients (15%) come from the shared split file. Validation patients (15% of
+   all patients) are taken from the training patients, stratified by label, which gives
+   70 / 15 / 15. All splits are by patient.
+2. Each model in `models:` is fitted on the training patients. Class imbalance is
+   handled with balanced class weights (`class_weight: balanced`). Nothing is resampled,
+   and the validation and test patients are never touched.
+3. Class weights inflate the predicted risk. With `recalibrate: sigmoid`, each model also
+   gets a Platt-recalibrated copy (`<model>_recalibrated`), fitted on the validation
+   patients.
+4. Every model, every recalibrated copy and PLCOm2012 is evaluated on the validation and
+   test patients. Metrics: AUC with a 1 000-sample patient bootstrap 95% CI, Brier score,
+   a calibration plot (10 bins), and the calibration slope and intercept (Van Calster B
+   et al., *BMC Med* 2019;17:230, doi:10.1186/s12916-019-1466-7).
+5. The primary model goes to Stage 3, the API and SHAP. `primary_model: auto` picks the
+   best validation AUC among logistic regression and XGBoost (the models Stage 4 can
+   explain), recalibrated if `recalibrate` is set. Stage 3 gets out-of-fold predictions
+   from patient-grouped K-fold CV over the training and validation patients.
+
+Outputs:
+
+- `reports/stage1_metrics.csv`: one row per model and split (n, positives, AUC + CI,
+  Brier, calibration slope / intercept; the `primary` column marks the primary model).
+  A copy is in the run folder.
+- `reports/runs/<timestamp>_clinical_stage1/`: `metrics.json` (`<split>_<model>`, plus
+  `cv_oof` / `test` for the primary model), `figures/calibration_<split>_<model>.png`,
+  `config.yaml`, `artifacts.json` and `run.log`.
+- `models/<run>/model.joblib` (the primary) and `<model>.joblib` for the others
+  (gitignored).
+- `data/processed/predictions/<run>_clinical.csv` (gitignored): the Stage 3 input.
+  Stage 3 must use a Stage 1 run on the same split file as the CT run, so a synthetic
+  run cannot be fused with real CT predictions.
+
+Before training on the synthetic or a real cohort, set `schema.ranges.bmi` in
+`configs/clinical.yaml` (no sourced range is set yet).
 
 ## Stage 2: CT model
 
@@ -175,7 +258,8 @@ reproduce its run's saved test predictions, so the explanations belong to the mo
 that was evaluated.
 
 - `make explain-tabular`: SHAP values (in log-odds) for the clinical model (linear SHAP
-  for logistic regression, interventional TreeSHAP for XGBoost) and the fusion model.
+  for logistic regression, interventional TreeSHAP for XGBoost; a Platt-recalibrated
+  model's values are scaled by its slope) and the fusion model.
   The reference is a seeded sample of the run's training patients; the explained
   patients are its test patients. Missing indicators and one-hot columns are summed
   back to their clinical feature. Per patient, `base_value + sum(SHAP) = logit(prob)`

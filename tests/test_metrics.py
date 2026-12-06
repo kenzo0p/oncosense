@@ -5,6 +5,7 @@ from sklearn.metrics import roc_auc_score
 from lungrisk.common.metrics import (
     bootstrap_auc_ci,
     bootstrap_auc_difference,
+    calibration_slope_intercept,
     evaluate_binary,
     plot_calibration,
 )
@@ -131,3 +132,46 @@ def test_auc_difference_input_validation(p_b, kwargs, match):
     y, p_a = [0, 1, 0, 1], [0.2, 0.9, 0.3, 0.6]
     with pytest.raises(ValueError, match=match):
         bootstrap_auc_difference(y, p_a, p_b, seed=0, **kwargs)
+
+
+# --- calibration slope and intercept ---------------------------------------------------
+
+
+def _draw(a, b, n=40000, seed=0):
+    """Outcomes with logit P(y=1) = a + b * logit(p) for random predictions p."""
+    rng = np.random.default_rng(seed)
+    lp = rng.normal(-1.0, 1.2, size=n)
+    p = 1 / (1 + np.exp(-lp))
+    y = (rng.random(n) < 1 / (1 + np.exp(-(a + b * lp)))).astype(int)
+    return y, p
+
+
+def test_calibration_of_a_calibrated_model_is_slope_1_intercept_0():
+    fit = calibration_slope_intercept(*_draw(0.0, 1.0))
+    assert fit.slope == pytest.approx(1.0, abs=0.05)
+    assert fit.intercept == pytest.approx(0.0, abs=0.05)
+
+
+def test_calibration_detects_overfitting_and_overprediction():
+    y, p = _draw(0.0, 0.5)  # predictions too extreme -> slope < 1
+    assert calibration_slope_intercept(y, p).slope == pytest.approx(0.5, abs=0.05)
+    y, p = _draw(-1.0, 1.0)  # risk overestimated -> intercept < 0
+    assert calibration_slope_intercept(y, p).intercept == pytest.approx(-1.0, abs=0.05)
+
+
+def test_calibration_intercept_is_calibration_in_the_large():
+    """With the slope fixed at 1 the fitted offset makes mean predicted = observed."""
+    y, p = _draw(0.4, 0.7, n=5000, seed=3)
+    a = calibration_slope_intercept(y, p).intercept
+    lp = np.log(p / (1 - p))
+    assert np.mean(1 / (1 + np.exp(-(a + lp)))) == pytest.approx(y.mean(), abs=1e-8)
+
+
+def test_calibration_handles_probabilities_of_0_and_1_and_reports_names():
+    y = np.array([0, 0, 1, 1, 0, 1])
+    p = np.array([0.0, 0.2, 0.7, 1.0, 0.4, 0.6])
+    fit = calibration_slope_intercept(y, p)
+    assert np.isfinite(fit.slope) and np.isfinite(fit.intercept)
+    assert set(fit.to_dict()) == {"calibration_slope", "calibration_intercept"}
+    with pytest.raises(ValueError):
+        calibration_slope_intercept([0, 1], [0.5])

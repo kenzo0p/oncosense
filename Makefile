@@ -1,7 +1,10 @@
 # Use the project virtualenv if it exists, otherwise whatever python3 is on PATH.
 PYTHON ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
+# Stage 1 config: the synthetic development cohort by default; e.g. a copy of
+# configs/clinical_nlst.yaml for real data (make train-clinical CLINICAL_CONFIG=...).
+CLINICAL_CONFIG ?= configs/clinical.yaml
 
-.PHONY: help install lint format test check split train-clinical preprocess-ct train-ct train-fusion explain explain-tabular explain-ct api app clean
+.PHONY: help install lint format test check split synthetic-clinical train-clinical preprocess-ct train-ct train-fusion explain explain-tabular explain-ct api app clean
 
 help:
 	@echo "make install  - install package + dev tools into the active Python"
@@ -9,8 +12,9 @@ help:
 	@echo "make format   - auto-fix lint issues and reformat"
 	@echo "make test     - run pytest"
 	@echo "make check    - lint + test"
-	@echo "make split          - create / extend the shared train/test patient split"
-	@echo "make train-clinical - train + evaluate the Stage 1 clinical model"
+	@echo "make synthetic-clinical - write the synthetic Stage 1 cohort (pipeline testing only)"
+	@echo "make split          - create / extend the train/test patient split file(s)"
+	@echo "make train-clinical - train + evaluate the Stage 1 models against PLCOm2012"
 	@echo "make preprocess-ct  - lung-mask, crop, window, resize and cache CT volumes"
 	@echo "make train-ct       - train + evaluate the Stage 2 CT model on the cache"
 	@echo "make train-fusion   - train + evaluate the Stage 3 fusion model on Stage 1 + 2 predictions"
@@ -38,10 +42,13 @@ test:
 check: lint test
 
 split:
-	$(PYTHON) -m lungrisk.common.cohort_split --config configs/clinical.yaml --config configs/ct.yaml
+	$(PYTHON) -m lungrisk.common.cohort_split --config $(CLINICAL_CONFIG) --config configs/ct.yaml
+
+synthetic-clinical:
+	$(PYTHON) -m lungrisk.clinical.synthetic --config $(CLINICAL_CONFIG)
 
 train-clinical:
-	$(PYTHON) -m lungrisk.clinical.train --config configs/clinical.yaml
+	$(PYTHON) -m lungrisk.clinical.train --config $(CLINICAL_CONFIG)
 
 preprocess-ct:
 	$(PYTHON) -m lungrisk.ct.cohort --config configs/ct.yaml

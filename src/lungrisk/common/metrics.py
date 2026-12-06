@@ -228,6 +228,45 @@ def evaluate_binary(
     )
 
 
+@dataclass(frozen=True)
+class CalibrationFit:
+    slope: float  # 1 = ideal; < 1: predictions too extreme
+    intercept: float  # calibration-in-the-large; 0 = ideal; < 0: risks over-estimated
+
+    def to_dict(self) -> dict[str, float]:
+        return {"calibration_slope": self.slope, "calibration_intercept": self.intercept}
+
+
+def calibration_slope_intercept(
+    y_true: ArrayLike, y_prob: ArrayLike, *, max_iter: int = 100
+) -> CalibrationFit:
+    """Logistic recalibration of predicted probabilities against outcomes.
+
+    * slope: ``b`` in ``logit P(y=1) = a + b * logit(p)``;
+    * intercept: ``a`` in ``logit P(y=1) = a + logit(p)`` (slope fixed at 1, i.e.
+      calibration-in-the-large).
+
+    Definitions: Van Calster B, McLernon DJ, van Smeden M, Wynants L, Steyerberg EW.
+    Calibration: the Achilles heel of predictive analytics. BMC Med. 2019;17(1):230.
+    doi:10.1186/s12916-019-1466-7. Probabilities of exactly 0 or 1 are moved inside
+    (0, 1) by the smallest float step so their logit is finite.
+    """
+    from sklearn.linear_model import LogisticRegression
+
+    y, p = _validate_binary_inputs(y_true, y_prob)
+    tiny = np.finfo(float).eps
+    lp = np.log(np.clip(p, tiny, 1 - tiny) / (1 - np.clip(p, tiny, 1 - tiny)))
+    slope = float(LogisticRegression(C=np.inf, max_iter=1000).fit(lp.reshape(-1, 1), y).coef_[0, 0])
+    a = 0.0
+    for _ in range(max_iter):  # Newton steps for the offset model (one parameter)
+        q = 1.0 / (1.0 + np.exp(-(a + lp)))
+        step = float(np.sum(y - q) / max(np.sum(q * (1 - q)), 1e-300))
+        a += step
+        if abs(step) < 1e-10:
+            break
+    return CalibrationFit(slope=slope, intercept=float(a))
+
+
 def plot_calibration(
     y_true: ArrayLike,
     y_prob: ArrayLike,

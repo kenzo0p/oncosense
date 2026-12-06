@@ -24,8 +24,14 @@ from typing import Any
 import joblib
 import pandas as pd
 
-from lungrisk.clinical.data import PACK_YEARS_COL, load_clinical_table, prepare_clinical_frame
-from lungrisk.clinical.features import MISSING_CATEGORY, feature_groups
+from lungrisk.clinical.data import (
+    PACK_YEARS_COL,
+    load_source_table,
+    prepare_clinical_frame,
+    read_source_table,
+)
+from lungrisk.clinical.features import MISSING_CATEGORY, feature_groups, validate_schema
+from lungrisk.clinical.model import PlattCalibrated
 from lungrisk.common.log import get_logger
 from lungrisk.common.predictions import (
     OOF,
@@ -83,7 +89,10 @@ class ClinicalModel:
 
     @property
     def model_type(self) -> str:
-        return type(self.pipe[-1]).__name__
+        model = self.pipe[-1]
+        if isinstance(model, PlattCalibrated):
+            return f"{type(model.estimator).__name__} (Platt-recalibrated)"
+        return type(model).__name__
 
     def _input_fields(self) -> list[InputField]:
         names = [c for c in self.numeric if not (self.pack_years_from and c == PACK_YEARS_COL)]
@@ -104,6 +113,9 @@ class ClinicalModel:
         return fields
 
     def _prepare(self, raw: pd.DataFrame) -> pd.DataFrame:
+        schema = self.run.config.get("schema")
+        if schema is not None:  # the run's schema codings and ranges apply to requests too
+            raw, _ = validate_schema(raw, ranges=schema.get("ranges") or {}, out_of_range="raise")
         return prepare_clinical_frame(
             raw,
             patient_col=_REQUEST_ID,
@@ -118,6 +130,7 @@ class ClinicalModel:
             self.run.config["data"]["patient_col"],
             self.run.config["data"]["label_col"],
         )
+        table, _ = load_source_table(self.run.config, table)  # mapped as in training
         frame = prepare_clinical_frame(
             table,
             patient_col=patient_col,
@@ -301,7 +314,7 @@ def load_clinical_model(
     path = (run.config.get("data") or {}).get("clinical_path")
     table = None
     if path and Path(path).is_file():
-        table = load_clinical_table(path, patient_col=run.config["data"]["patient_col"])
+        table = read_source_table(run.config)
     else:
         logger.warning("Clinical table not found; serving %s without verification", run.name)
     return ClinicalModel(
