@@ -24,3 +24,16 @@ evaluation:
   n_bootstrap: 2000
   ci_level: 0.95
   calibration_bins: 10
+
+datasets:
+  # Public datasets under data/raw/ (gitignored). Loaders: lungrisk.common.datasets
+  # (tables) and lungrisk.ct.io (scans). Audit them with notebooks/01_data_audit.ipynb.
+  luna16: # https://luna16.grand-challenge.org/Data/ (Setio et al., Med Image Anal 2017)
+    scans_dir: data/raw/luna16 # subset0 ... subset9 with <seriesuid>.mhd + .raw
+    annotations: data/raw/luna16/annotations.csv
+    candidates: data/raw/luna16/candidates_V2.csv
+  luna25: # doi:10.5281/zenodo.14673658 (CSV), doi:10.5281/zenodo.14223624 (images)
+    csv: data/raw/luna25/LUNA25_Public_Training_Development_Data.csv
+    images_dir: data/raw/luna25/luna25_images # one file per SeriesInstanceUID
+  nlst: # TCIA download: <PatientID>/<study>/<series>/*.dcm (for later)
+    dicom_root: data/raw/nlst

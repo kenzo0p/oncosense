@@ -5,7 +5,9 @@ Assessment**. Current scope: the **lung cancer** module, package `lungrisk` (`sr
 
 Pipeline: Stage 1 `clinical/` (tabular risk model) → Stage 2 `ct/` (CT imaging model) →
 Stage 3 `fusion/` (clinical + CT) → Stage 4 `explain/` (SHAP, saliency). Shared code is in
-`common/`. Serving: `serving/` (served runs), `api/` (FastAPI), `app/` (Streamlit, an API
+`common/`. Public datasets (LUNA16, LUNA25, NLST; paths in `datasets:` of
+`configs/base.yaml`): tables in `common/datasets.py`, scans in `ct/io.py`, audit in
+`notebooks/01_data_audit.ipynb`. Serving: `serving/` (served runs), `api/` (FastAPI), `app/` (Streamlit, an API
 client only). Settings: `configs/*.yaml` (`configs/serving.yaml` for the API).
 
 ## Rules (non-negotiable)
@@ -67,6 +69,11 @@ The Makefile uses `.venv/bin/python` when it exists. Python 3.11 only.
 - Library code goes in `src/lungrisk/`; notebooks only explore. Move anything reused into
   the package with tests.
 - Logging: `from lungrisk.common.log import get_logger` (module is `log`, not `logging`).
+- World (mm) ↔ voxel conversion only through `lungrisk.common.coordinates` (origin, spacing
+  and direction; index order (x, y, z), NumPy arrays (z, y, x)); never hand-roll it.
+- LUNA16 has no patient IDs (map `seriesuid` to its LIDC-IDRI patient first) and LUNA25
+  comes from NLST (reconcile with any NLST download): both before any patient-level
+  split. LUNA16 `class` is nodule vs not, not malignancy.
 - Keep heavy imports (`torch`, `lungmask`, `shap`, `monai`) inside functions so
   `import lungrisk` stays fast.
 - Prefer `np.random.default_rng(seed)` over global NumPy random state.

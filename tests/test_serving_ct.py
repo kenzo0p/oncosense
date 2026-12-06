@@ -8,7 +8,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 import SimpleITK as sitk
-from conftest import write_scan
+from conftest import write_dicom_series, write_scan
 
 from lungrisk.explain.runs import resolve_stage_run
 from lungrisk.serving.ct_service import (
@@ -123,34 +123,6 @@ def test_worker_reproduces_the_runs_test_predictions_from_raw_scans(served_ct):
         with open(info["scans"][pid], "rb") as f:
             pred = model.predict_upload(f, "scan.nii.gz")
         assert pred.probability == pytest.approx(saved, abs=PROB_TOLERANCE)
-
-
-def write_dicom_series(image: sitk.Image, folder) -> list:
-    """One CT slice per file, positioned along z (synthetic UIDs)."""
-    folder.mkdir()
-    writer = sitk.ImageFileWriter()
-    writer.KeepOriginalImageUIDOn()
-    uid = "1.2.826.0.1.3680043.2.1125.1"
-    paths = []
-    for i in range(image.GetDepth()):
-        sl = image[:, :, i]
-        for tag, value in {
-            "0008|0060": "CT",
-            "0020|000d": uid + ".1",
-            "0020|000e": uid + ".2",
-            "0008|0018": f"{uid}.3.{i}",
-            "0020|0013": str(i + 1),
-            "0020|0037": "1\\0\\0\\0\\1\\0",
-            "0020|0032": "\\".join(
-                f"{c:g}" for c in image.TransformIndexToPhysicalPoint((0, 0, i))
-            ),
-            "0018|0050": f"{image.GetSpacing()[2]:g}",
-        }.items():
-            sl.SetMetaData(tag, value)
-        paths.append(folder / f"IM{i:04d}.dcm")
-        writer.SetFileName(str(paths[-1]))
-        writer.Execute(sl)
-    return paths
 
 
 def test_dicom_zip_upload_scores_like_the_same_scan_as_nifti(served_ct, tmp_path):

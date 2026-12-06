@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from lungrisk.common.tables import patient_ids_as_text, read_table
+from lungrisk.common.tables import patient_ids_as_text, read_table, schema_summary
 
 
 def test_csv_keeps_leading_zeros_in_patient_ids(tmp_path):
@@ -30,3 +30,58 @@ def test_errors(tmp_path):
     (tmp_path / "t.xlsx").write_text("x")
     with pytest.raises(ValueError, match="Unsupported"):
         read_table(tmp_path / "t.xlsx")
+
+
+# --- schema_summary -------------------------------------------------------------------
+
+
+def schema_frame() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "pid": ["0001", "0001", "0002", "0003"],
+            "age": [61.0, np.nan, 70.0, 55.0],
+            "sex": ["F", "F", "M", None],
+            "label": [0, 1, 0, 0],
+            "uid": ["1.2.1", "1.2.2", "1.2.3", "1.2.4"],
+            "flag": [True, False, True, True],
+        }
+    )
+
+
+def test_schema_summary_describes_every_column():
+    df = schema_frame()
+    copy = df.copy()
+    out = schema_summary(df, hide_values=["pid"]).set_index("column")
+    assert list(out.index) == list(df.columns)
+    assert out.loc["age", "n_missing"] == 1 and out.loc["age", "pct_missing"] == 25.0
+    assert (out.loc["age", "min"], out.loc["age", "max"]) == (55.0, 70.0)
+    assert out.loc["sex", "values"] == "F, M" and out.loc["sex", "n_unique"] == 2
+    assert out.loc["label", "values"] == "0, 1"
+    floats = schema_summary(pd.DataFrame({"z": [-228.0, -228.0, -235.0]}))
+    assert floats.loc[0, "values"] == ""  # repeated coordinates: range only, no values
+    assert floats.loc[0, "min"] == -235.0
+    assert pd.isna(out.loc["flag", "min"])  # booleans get no numeric range
+    pd.testing.assert_frame_equal(df, copy)  # not mutated
+
+
+def test_schema_summary_never_lists_ids():
+    out = schema_summary(schema_frame(), hide_values=["pid"]).set_index("column")
+    assert out.loc["pid", "values"] == ""  # hidden, although its values repeat
+    assert out.loc["uid", "values"] == ""  # every value distinct: not listed
+    capped = schema_summary(schema_frame(), max_categories=1).set_index("column")
+    assert capped.loc["sex", "values"] == ""  # more categories than allowed
+
+
+def test_schema_summary_hides_the_range_of_hidden_numeric_columns():
+    df = pd.DataFrame({"study_date": [20000102, 20010110], "x": [1, 2]})
+    out = schema_summary(df, hide_values=["study_date"]).set_index("column")
+    assert out.loc["study_date", ["min", "max"]].isna().all()
+    assert out.loc["x", "max"] == 2
+
+
+def test_schema_summary_of_empty_and_all_missing_columns():
+    out = schema_summary(pd.DataFrame({"a": pd.Series([], dtype=float)}))
+    assert out.loc[0, "n_missing"] == 0 and out.loc[0, "pct_missing"] == 0.0
+    out = schema_summary(pd.DataFrame({"a": [np.nan, np.nan]}))
+    assert out.loc[0, "pct_missing"] == 100.0 and pd.isna(out.loc[0, "min"])
+    assert out.loc[0, "values"] == ""

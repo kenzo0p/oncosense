@@ -235,6 +235,69 @@ Put datasets under `data/raw/` and write derived files to `data/processed/`. Not
 `data/` is committed. Record each dataset's source, version and licence/data-use terms
 here once chosen.
 
+### Public CT datasets
+
+Paths are under `datasets:` in `configs/base.yaml`. Tables load with
+`lungrisk.common.datasets`, scans with `lungrisk.ct.io`.
+
+| Dataset | Expected layout under `data/raw/` | Loaders |
+|---|---|---|
+| [LUNA16](https://luna16.grand-challenge.org/Data/) (Setio et al., *Med Image Anal* 2017, [doi:10.1016/j.media.2017.06.015](https://doi.org/10.1016/j.media.2017.06.015)) | `luna16/subset0..9/<seriesuid>.mhd` + `.raw`, `luna16/annotations.csv`, `luna16/candidates_V2.csv` | `load_luna16_annotations`, `load_luna16_candidates`; `scan_index(root, suffixes=(".mhd",))` + `load_scan` |
+| LUNA25 public training data ([CSV, Zenodo 14673658](https://zenodo.org/records/14673658), CC BY-NC 4.0; [images, Zenodo 14223624](https://zenodo.org/records/14223624), CC BY 4.0) | `luna25/LUNA25_Public_Training_Development_Data.csv`, `luna25/luna25_images/<SeriesInstanceUID>.<ext>` | `load_luna25_table`; `scan_index` + `load_scan` |
+| NLST from TCIA (for later) | `nlst/<PatientID>/<study>/<series>/*.dcm` | `read_dicom_series`, `dicom_series_info`, `find_dicom_folders` |
+
+`read_geometry` reads a scan's origin, spacing, direction and size from its header
+without loading voxels.
+
+**World and voxel coordinates.** LUNA16 nodule and candidate centres are world
+coordinates in mm. `lungrisk.common.coordinates` converts them with the scan's origin,
+spacing and direction (ITK convention: `world = origin + direction @ (spacing * index)`):
+
+```python
+from lungrisk.common.coordinates import add_voxel_coordinates, to_array_index
+from lungrisk.ct.io import read_geometry
+
+geometry = read_geometry(index[seriesuid])  # header only
+ijk = geometry.world_to_voxel([x_mm, y_mm, z_mm])  # continuous (x, y, z) index
+array[tuple(to_array_index(ijk))]  # NumPy arrays are (z, y, x)
+located = add_voxel_coordinates(annotations, geometries, series_col="seriesuid")
+```
+
+**Before using these datasets for training:**
+
+- **LUNA16 has no patient IDs**, only `seriesuid`; one patient can have several scans.
+  Map each series to its LIDC-IDRI patient before any patient-level split.
+- **LUNA16 `candidates_V2.csv` `class` is nodule (1) vs not a nodule (0)**, not malignancy.
+  LUNA16 has no malignancy labels.
+- **LUNA25 is drawn from NLST.** If NLST from TCIA is added too, the same patients can
+  appear in both, so reconcile patient IDs before splitting.
+- **LUNA25 has no data dictionary.** `label` 1 = malignant is inferred from the record's
+  counts (2120 patients, 4069 scans, 555 malignant and 5608 benign nodules), and
+  `CoordX/Y/Z` are assumed to be world mm. The audit notebook checks both on the real
+  file. The scan file format is not documented; `.mha`, `.mhd`, `.nii(.gz)` and `.nrrd`
+  are accepted. The pre-cut nodule blocks (`.npy` with pickled metadata) are not loaded.
+- `.mhd` headers store voxel spacing, not the DICOM slice thickness. For DICOM,
+  `dicom_series_info` gives both: SliceThickness from the header and the spacing between
+  slice positions.
+
+### Data audit
+
+`notebooks/01_data_audit.ipynb` reports, for each dataset it finds: number of scans and
+patients, slice thickness and spacing histograms, nodule size distribution (LUNA16
+`diameter_mm`; LUNA25 has no size column), label balance (LUNA25 malignancy label;
+LUNA16 nodule vs not), the LUNA25 column schema, missing values, and whether the
+annotated coordinates fall inside their scans. Figures go to `reports/figures/audit_*.png`
+(aggregates only) and the numbers to `reports/runs/<timestamp>_data_audit/metrics.json`.
+Settings: `configs/data_audit.yaml`; another file with `LUNGRISK_AUDIT_CONFIG=path`.
+
+```bash
+.venv/bin/python -m pip install -e ".[notebooks]"   # JupyterLab
+.venv/bin/jupyter lab notebooks/01_data_audit.ipynb
+```
+
+`tests/test_data_audit_notebook.py` runs the notebook's cells on a synthetic LUNA16 /
+LUNA25 / NLST tree, so keep it runnable. Clear all outputs before committing.
+
 ## Project rules
 
 See [CLAUDE.md](CLAUDE.md): patient-level splits, AUC with 95% CI + Brier + calibration,

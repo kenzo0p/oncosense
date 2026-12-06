@@ -1,0 +1,9 @@
+# Data audit: notebooks/01_data_audit.ipynb (dataset paths: `datasets` in base.yaml)
+#   Another settings file: LUNGRISK_AUDIT_CONFIG=path/to.yaml
+extends: base.yaml
+run_name: data_audit
+
+audit:
+  figures_dir: reports/figures # aggregate figures only (audit_*.png)
+  max_scans: null # scan headers read per dataset; null = all (headers only, no voxels)
+  nlst_max_series: 200 # DICOM series folders read under datasets.nlst.dicom_root

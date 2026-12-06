@@ -216,6 +216,44 @@ def write_scan(path, arr: np.ndarray, spacing=SCAN_SPACING):
     return path
 
 
+def write_dicom_series(
+    image,
+    folder,
+    *,
+    series_uid: str = "1.2.826.0.1.3680043.2.1125.1.2",
+    thickness: float | None = None,
+) -> list:
+    """Write a 3D SimpleITK image as a DICOM series, one CT slice per file, positioned
+    along z. Synthetic UIDs and no patient tags. ``thickness`` sets SliceThickness
+    (default: the z spacing). Several series may share ``folder``."""
+    import SimpleITK as sitk
+
+    folder.mkdir(parents=True, exist_ok=True)
+    writer = sitk.ImageFileWriter()
+    writer.KeepOriginalImageUIDOn()
+    thickness = image.GetSpacing()[2] if thickness is None else thickness
+    stem = series_uid.replace(".", "_")
+    paths = []
+    for i in range(image.GetDepth()):
+        sl = image[:, :, i]
+        position = image.TransformIndexToPhysicalPoint((0, 0, i))
+        for tag, value in {
+            "0008|0060": "CT",
+            "0020|000d": "1.2.826.0.1.3680043.2.1125.1.1",
+            "0020|000e": series_uid,
+            "0008|0018": f"{series_uid}.{i + 1}",
+            "0020|0013": str(i + 1),
+            "0020|0037": "1\\0\\0\\0\\1\\0",
+            "0020|0032": "\\".join(f"{c:g}" for c in position),
+            "0018|0050": f"{thickness:g}",
+        }.items():
+            sl.SetMetaData(tag, value)
+        paths.append(folder / f"{stem}_{i:04d}.dcm")
+        writer.SetFileName(str(paths[-1]))
+        writer.Execute(sl)
+    return paths
+
+
 def train_serving_stages(root, n: int = 60):
     """Stage 1 (XGBoost), Stage 2 (CT model trained on raw synthetic scans) and Stage 3,
     all on the same ``n`` patients and shared split.

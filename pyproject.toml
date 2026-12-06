@@ -39,6 +39,7 @@ dev = [
     "ruff>=0.5",
     "httpx2>=2.18", # used by fastapi/starlette TestClient (plain httpx is deprecated there)
 ]
+notebooks = ["jupyterlab>=4.0"] # notebooks/ (exploration only)
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/lungrisk"]
