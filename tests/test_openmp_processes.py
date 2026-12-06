@@ -1,0 +1,82 @@
+"""torch and xgboost must stay in separate processes.
+
+On macOS the torch wheel ships its own OpenMP runtime and xgboost links Homebrew's;
+with both loaded and default threading, whichever library runs second segfaults
+(either import order). So: tabular stages (xgboost) never import torch, and CT stages
+(torch) never import xgboost.
+
+Each check runs in a fresh interpreter with default OpenMP threading (conftest.py sets
+OMP_NUM_THREADS=1 for the shared pytest process; it is removed here).
+"""
+
+import os
+import subprocess
+import sys
+import textwrap
+
+import pytest
+
+pytest.importorskip("xgboost")
+pytest.importorskip("torch")
+
+
+def run(code: str) -> subprocess.CompletedProcess:
+    env = {k: v for k, v in os.environ.items() if k != "OMP_NUM_THREADS"}
+    return subprocess.run(
+        [sys.executable, "-c", textwrap.dedent(code)],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        env=env,
+    )
+
+
+def test_seeding_does_not_import_torch():
+    proc = run(
+        """
+        import sys
+        from lungrisk.common.seeds import set_global_seed
+        set_global_seed(1)
+        assert "torch" not in sys.modules
+        """
+    )
+    assert proc.returncode == 0, proc.stderr[-2000:]
+
+
+def test_stage1_xgboost_training_runs_without_torch():
+    proc = run(
+        """
+        import sys, tempfile, numpy as np, pandas as pd
+        from lungrisk.clinical.train import train_clinical
+        rng = np.random.default_rng(0)
+        x = rng.normal(size=120)
+        df = pd.DataFrame({"pid": [f"S{i}" for i in range(120)], "y": (x > 0).astype(int), "x": x})
+        d = tempfile.mkdtemp()
+        train_clinical({
+            "seed": 1,
+            "paths": {"reports_dir": d, "models_dir": d},
+            "data": {"patient_col": "pid", "label_col": "y"},
+            "split": {"test_size": 0.25},
+            "cv": {"n_splits": 3},
+            "evaluation": {"n_bootstrap": 20},
+            "features": {"numeric": ["x"], "categorical": []},
+            "model": {"type": "xgboost", "params": {"n_estimators": 5}},
+        }, df=df)
+        assert "torch" not in sys.modules, "Stage 1 must not load torch"
+        """
+    )
+    assert proc.returncode == 0, proc.stderr[-2000:]
+
+
+def test_stage2_modules_do_not_import_xgboost():
+    proc = run(
+        """
+        import sys, torch
+        import lungrisk, lungrisk.ct.cohort, lungrisk.ct.data, lungrisk.ct.model, lungrisk.ct.train
+        from lungrisk.ct.model import build_ct_model
+        model = build_ct_model({"architecture": "resnet10"})
+        model(torch.rand(2, 1, 16, 16, 16)).sum().backward()  # multi-threaded torch works
+        assert "xgboost" not in sys.modules, "Stage 2 must not load xgboost"
+        """
+    )
+    assert proc.returncode == 0, proc.stderr[-2000:]

@@ -1,14 +1,48 @@
-# Stage 2: CT imaging model
+# Stage 2: CT imaging model (patient-level label, whole-lung 3D CNN)
+#   make preprocess-ct   # cache volumes (= python -m lungrisk.ct.cohort --config configs/ct.yaml)
+#   make train-ct        # train + evaluate (= python -m lungrisk.ct.train --config configs/ct.yaml)
 extends: base.yaml
 run_name: ct_baseline
 
+data:
+  # One row per patient: data.patient_col, data.label_col (0/1) and path_col, a scan file
+  # (.mhd/.nii.gz/.nrrd/...) or a folder with ONE DICOM series. Relative paths are
+  # resolved against the manifest's folder.
+  ct_manifest: data/raw/ct_manifest.csv
+  path_col: ct_path
+  processed_dir: data/processed/ct # cached volumes + manifest (gitignored)
+
 preprocess:
+  # Changing anything here (except force_cpu) requires re-running `make preprocess-ct`;
+  # training refuses a cache made with different settings.
+  #
   # Intensity window in Hounsfield units. Deliberately left null: set it from a
   # published preprocessing protocol and cite that source in a comment here.
   hu_window: [null, null]
-  target_spacing_mm: [1.0, 1.0, 1.0] # engineering choice (isotropic resample), tune freely
+  target_spacing_mm: [1.0, 1.0, 1.0] # x, y, z; engineering choice (isotropic resample)
   lung_mask: true # lungmask (Hofmanninger et al., Eur Radiol Exp 2020)
+  lungmask_model: R231
+  force_cpu: false
+  crop_margin_vox: 4 # margin around the lung bounding box, in resampled voxels
+  mask_outside_lungs: false # true: set voxels outside the lung mask to the window minimum
+  keep_aspect: true # pad the crop to a cube before resizing (no anatomical distortion)
+  output_shape: [128, 128, 128] # z, y, x fed to the network; engineering choice
+
+augment: # training only
+  flip_axes: [] # e.g. [1, 2]; axes of the (z, y, x) volume
+  flip_prob: 0.5
+  intensity_shift: 0.0 # add U(-s, s) to the [0, 1] volume, then clip
 
 model:
-  architecture: null # e.g. a MONAI 3D network; decided in Stage 2
+  architecture: resnet18 # resnet10 | resnet18 | densenet121 (>= 32 voxels per side)
   params: {}
+
+train:
+  val_size: 0.2 # fraction of training patients held out for epoch selection
+  epochs: 50
+  batch_size: 4
+  lr: 1.0e-4
+  weight_decay: 1.0e-4
+  early_stopping_patience: 8 # epochs without a lower validation loss
+  num_workers: 0
+  device: auto # auto (CUDA if available, else CPU) | cpu | cuda | mps

@@ -2,6 +2,16 @@
 
 from __future__ import annotations
 
+import os
+import sys
+
+# The test suite is the one place where torch (CT tests) and xgboost (clinical tests) share
+# a process. On macOS they load two different OpenMP runtimes, which segfaults unless
+# OpenMP is single-threaded. Must run before either library is imported. Project code
+# keeps them in separate processes instead (see CLAUDE.md, test_openmp_processes.py).
+if sys.platform == "darwin":
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
+
 import numpy as np
 import pandas as pd
 import pytest

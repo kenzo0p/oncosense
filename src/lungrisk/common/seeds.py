@@ -9,12 +9,17 @@ from __future__ import annotations
 
 import os
 import random
+import sys
 
 import numpy as np
 
 
 def set_global_seed(seed: int, *, deterministic_torch: bool = True) -> None:
-    """Seed Python, NumPy and (if installed) PyTorch.
+    """Seed Python, NumPy and, if this process has already imported it, PyTorch.
+
+    torch is never imported here: loading it into a tabular (XGBoost) process puts two
+    OpenMP runtimes in one process, which segfaults on macOS (see CLAUDE.md). CT code
+    imports torch at module level, before ``start_run``, so it is always seeded.
 
     Args:
         seed: Non-negative integer seed.
@@ -31,9 +36,8 @@ def set_global_seed(seed: int, *, deterministic_torch: bool = True) -> None:
     # Only affects hashing in subprocesses (e.g. DataLoader workers), not this process.
     os.environ["PYTHONHASHSEED"] = str(seed)
 
-    try:
-        import torch
-    except ImportError:  # torch is optional for the tabular stages
+    torch = sys.modules.get("torch")
+    if torch is None:  # this process does not use torch (tabular stages)
         return
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)  # no-op without CUDA

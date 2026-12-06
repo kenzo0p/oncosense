@@ -6,6 +6,7 @@ paths:
   processed_dir: data/processed
   reports_dir: reports
   models_dir: models # gitignored: fitted models never go in git
+  predictions_dir: data/processed/predictions # per-patient outputs (gitignored)
 
 data:
   patient_col: patient_id # split unit: a patient is never in both train and test

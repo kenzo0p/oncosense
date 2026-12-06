@@ -44,6 +44,8 @@ make format    # auto-fix and reformat
 make test      # pytest
 make check     # lint + test (run before every commit)
 make train-clinical  # Stage 1: CV + held-out test, writes reports/runs/...
+make preprocess-ct   # Stage 2: cache lung-masked, windowed, resized volumes
+make train-ct        # Stage 2: train/val/test, writes reports/runs/...
 make api       # uvicorn api.main:app --reload
 make app       # streamlit run app/streamlit_app.py
 ```
@@ -58,4 +60,9 @@ The Makefile uses `.venv/bin/python` when it exists. Python 3.11 only.
 - Keep heavy imports (`torch`, `lungmask`, `shap`, `monai`) inside functions so
   `import lungrisk` stays fast.
 - Prefer `np.random.default_rng(seed)` over global NumPy random state.
+- **Never use torch and xgboost in the same process.** On macOS they load two different
+  OpenMP runtimes and whichever runs second segfaults. Tabular code (clinical, fusion on
+  saved CT scores, SHAP) must not import torch; CT code must not import xgboost; hand
+  results between them through files (e.g. `data/processed/predictions/`).
+  `tests/test_openmp_processes.py` enforces this.
 - Research prototype: UI and API text must say it is not for clinical use.

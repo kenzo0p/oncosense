@@ -47,6 +47,10 @@ python3.11 -m venv .venv
 
 On macOS, XGBoost needs OpenMP at runtime: `brew install libomp`.
 
+On macOS, torch and XGBoost load different OpenMP runtimes and crash if used in the same
+process, so the tabular and CT stages run as separate commands. In notebooks, don't use
+both in one kernel.
+
 ## Usage
 
 ```bash
@@ -97,6 +101,28 @@ Models: `logistic_regression` (default) or `xgboost`. Outputs:
 - `reports/runs/<timestamp>_clinical_baseline/`: `metrics.json` (AUC + 95% CI, Brier),
   `figures/calibration_{cv_oof,test}.png`, `config.yaml`, `artifacts.json`, `run.log`
 - `models/<same run name>/model.joblib` (gitignored)
+
+## Stage 2: CT model
+
+`lungrisk.ct` trains a 3D CNN (MONAI ResNet-10/18 or DenseNet-121) that maps one CT scan
+per patient to a lung cancer probability.
+
+1. Create `data/raw/ct_manifest.csv`: one row per patient with the patient ID, a 0/1 label
+   and `ct_path` (a scan file or a folder holding one DICOM series).
+2. Set `preprocess.hu_window` in `configs/ct.yaml` from a published protocol, and cite it.
+   Preprocessing refuses to run until it is set.
+3. `make preprocess-ct` (once per preprocessing setting): lung mask with lungmask
+   (downloads its weights on first use), resample, crop to the lungs, window, pad to a
+   cube and resize. Volumes are cached in `data/processed/ct/`; failed scans are listed in
+   `failures.csv` there.
+4. `make train-ct`: patient-level train/val/test split (same test split rule as Stage 1),
+   training with early stopping on validation loss, then one evaluation on the test
+   patients. Training refuses a cache made with different preprocessing settings.
+
+Outputs: `reports/runs/<timestamp>_ct_baseline/` (`metrics.json` with AUC + 95% CI and
+Brier for `val` and `test`, calibration plots, `history.json`, `artifacts.json`),
+`models/<run>/model.pt` and per-patient probabilities in
+`data/processed/predictions/<run>_ct.csv` (both gitignored).
 
 ## Data
 

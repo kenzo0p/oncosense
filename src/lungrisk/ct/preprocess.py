@@ -68,3 +68,62 @@ def resample_to_spacing(
         float(default_value),
         image.GetPixelID(),
     )
+
+
+def mask_bbox(mask: np.ndarray, margin: int = 0) -> tuple[slice, ...]:
+    """Slices of the bounding box of non-zero ``mask`` voxels, grown by ``margin`` voxels
+    on every side and clipped to the array."""
+    if margin < 0:
+        raise ValueError("margin must be >= 0")
+    nonzero = np.nonzero(mask)
+    if len(nonzero[0]) == 0:
+        raise ValueError("mask is empty (no lung voxels found)")
+    return tuple(
+        slice(max(int(idx.min()) - margin, 0), min(int(idx.max()) + margin + 1, size))
+        for idx, size in zip(nonzero, mask.shape, strict=True)
+    )
+
+
+def crop_to_mask(
+    volume: np.ndarray, mask: np.ndarray, *, margin: int = 0
+) -> tuple[np.ndarray, np.ndarray]:
+    """Crop ``volume`` and ``mask`` to the mask's bounding box (+ ``margin`` voxels)."""
+    if volume.shape != mask.shape:
+        raise ValueError(f"volume {volume.shape} and mask {mask.shape} shapes differ")
+    box = mask_bbox(mask, margin)
+    return volume[box].copy(), mask[box].copy()
+
+
+def fill_outside_mask(volume: np.ndarray, mask: np.ndarray, value: float) -> np.ndarray:
+    """Copy of ``volume`` with every voxel outside ``mask`` set to ``value``."""
+    if volume.shape != mask.shape:
+        raise ValueError(f"volume {volume.shape} and mask {mask.shape} shapes differ")
+    return np.where(mask.astype(bool), volume, np.asarray(value, dtype=volume.dtype))
+
+
+def pad_to_cube(volume: np.ndarray, value: float) -> np.ndarray:
+    """Pad every axis (centred; odd remainder at the end) to the longest axis length."""
+    side = max(volume.shape)
+    pad = [((side - n) // 2, side - n - (side - n) // 2) for n in volume.shape]
+    return np.pad(volume, pad, mode="constant", constant_values=value)
+
+
+def resize_volume(volume: np.ndarray, shape: Sequence[int]) -> np.ndarray:
+    """Resize a 3D volume to exactly ``shape`` (z, y, x); returns float32.
+
+    Pure downsampling uses area averaging (anti-aliased); otherwise trilinear.
+    """
+    import torch
+    import torch.nn.functional as F
+
+    if volume.ndim != 3 or len(shape) != 3:
+        raise ValueError("resize_volume expects a 3D volume and a 3-value shape")
+    if any(int(s) < 1 for s in shape):
+        raise ValueError("target shape values must be >= 1")
+    size = tuple(int(s) for s in shape)
+    x = torch.from_numpy(np.ascontiguousarray(volume, dtype=np.float32))[None, None]
+    if all(t <= s for t, s in zip(size, volume.shape, strict=True)):
+        out = F.interpolate(x, size=size, mode="area")
+    else:
+        out = F.interpolate(x, size=size, mode="trilinear", align_corners=False)
+    return out[0, 0].numpy()

@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from lungrisk.clinical.transforms import pack_years
+from lungrisk.common.validation import check_patient_table
 
 PACK_YEARS_COL = "pack_years"
 
@@ -101,19 +102,7 @@ def prepare_clinical_frame(
     if missing:
         raise KeyError(f"Columns missing from clinical table: {missing}")
 
-    if out[patient_col].isna().any():
-        raise ValueError(f"'{patient_col}' has missing patient IDs")
-    dupes = out[patient_col][out[patient_col].duplicated()].unique()
-    if len(dupes):
-        raise ValueError(
-            f"Clinical table must have one row per patient; duplicates e.g. {list(dupes[:5])}"
-        )
-
-    labels = out[label_col]
-    if labels.isna().any():
-        raise ValueError(f"'{label_col}' has missing values; drop or resolve them first")
-    if not labels.isin([0, 1]).all():
-        raise ValueError(f"'{label_col}' must be binary 0/1, got {sorted(labels.unique())[:5]}")
+    check_patient_table(out, patient_col=patient_col, label_col=label_col, table="Clinical table")
 
     for col in numeric:
         try:
@@ -125,5 +114,5 @@ def prepare_clinical_frame(
     for col in categorical:
         out[col] = _as_category_strings(out[col])
 
-    out[label_col] = labels.astype(int)
+    out[label_col] = out[label_col].astype(int)
     return out[[patient_col, label_col, *features]].reset_index(drop=True)

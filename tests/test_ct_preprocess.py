@@ -4,7 +4,16 @@ import pytest
 sitk = pytest.importorskip("SimpleITK")
 
 from lungrisk.ct.io import read_ct, to_array  # noqa: E402
-from lungrisk.ct.preprocess import HU_AIR, resample_to_spacing, window_and_scale  # noqa: E402
+from lungrisk.ct.preprocess import (  # noqa: E402
+    HU_AIR,
+    crop_to_mask,
+    fill_outside_mask,
+    mask_bbox,
+    pad_to_cube,
+    resample_to_spacing,
+    resize_volume,
+    window_and_scale,
+)
 
 
 def test_window_and_scale_clips_and_rescales():
@@ -71,3 +80,76 @@ def test_read_ct_missing(tmp_path):
         read_ct(tmp_path / "nope.mha")
     with pytest.raises(FileNotFoundError):
         read_ct(tmp_path)  # empty folder: no DICOM series
+
+
+def box_mask(shape=(10, 12, 14), box=(slice(2, 5), slice(3, 9), slice(4, 6))):
+    mask = np.zeros(shape, dtype=bool)
+    mask[box] = True
+    return mask
+
+
+def test_mask_bbox_with_margin_and_clipping():
+    mask = box_mask()
+    assert mask_bbox(mask) == (slice(2, 5), slice(3, 9), slice(4, 6))
+    assert mask_bbox(mask, margin=1) == (slice(1, 6), slice(2, 10), slice(3, 7))
+    assert mask_bbox(mask, margin=50) == (slice(0, 10), slice(0, 12), slice(0, 14))
+
+
+def test_mask_bbox_rejects_empty_and_negative_margin():
+    with pytest.raises(ValueError, match="empty"):
+        mask_bbox(np.zeros((3, 3, 3), dtype=bool))
+    with pytest.raises(ValueError, match="margin"):
+        mask_bbox(box_mask(), margin=-1)
+
+
+def test_crop_to_mask_returns_copies():
+    mask = box_mask()
+    volume = np.arange(mask.size, dtype=np.float32).reshape(mask.shape)
+    cropped, cropped_mask = crop_to_mask(volume, mask, margin=1)
+    assert cropped.shape == cropped_mask.shape == (5, 8, 4)
+    assert cropped_mask.sum() == mask.sum()  # no lung voxel lost
+    assert cropped[0, 0, 0] == volume[1, 2, 3]
+    cropped[...] = -1
+    assert volume.min() == 0  # original untouched
+    with pytest.raises(ValueError, match="shapes differ"):
+        crop_to_mask(volume, mask[:-1])
+
+
+def test_fill_outside_mask():
+    mask = box_mask()
+    volume = np.full(mask.shape, 5.0, dtype=np.float32)
+    out = fill_outside_mask(volume, mask, -1.0)
+    assert out.dtype == np.float32
+    assert (out[mask] == 5.0).all()
+    assert (out[~mask] == -1.0).all()
+    assert (volume == 5.0).all()
+
+
+def test_pad_to_cube_centres_content():
+    volume = np.ones((2, 4, 3), dtype=np.float32)
+    out = pad_to_cube(volume, 0.0)
+    assert out.shape == (4, 4, 4)
+    assert out.sum() == volume.sum()
+    assert out[1:3, :, 0:3].sum() == volume.sum()  # z padded 1+1, x padded 0+1 (odd at end)
+
+
+@pytest.mark.parametrize("shape", [(4, 4, 4), (16, 20, 8), (7, 7, 7)])
+def test_resize_volume_exact_shape_and_range(shape):
+    volume = np.random.default_rng(0).random((10, 12, 14)).astype(np.float32)
+    out = resize_volume(volume, shape)
+    assert out.shape == shape
+    assert out.dtype == np.float32
+    assert volume.min() - 1e-6 <= out.min() and out.max() <= volume.max() + 1e-6
+
+
+def test_resize_volume_preserves_constant_and_mean_when_downsampling():
+    np.testing.assert_allclose(resize_volume(np.full((8, 8, 8), 0.25), (3, 5, 2)), 0.25)
+    volume = np.random.default_rng(1).random((8, 8, 8)).astype(np.float32)
+    assert resize_volume(volume, (4, 4, 4)).mean() == pytest.approx(volume.mean(), rel=1e-5)
+
+
+def test_resize_volume_rejects_bad_input():
+    with pytest.raises(ValueError):
+        resize_volume(np.zeros((4, 4)), (2, 2, 2))
+    with pytest.raises(ValueError):
+        resize_volume(np.zeros((4, 4, 4)), (2, 0, 2))
