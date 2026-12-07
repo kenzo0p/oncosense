@@ -30,8 +30,8 @@ COPY configs ./configs
 # Not root. data/, models/ and reports/ are mounted read-only; lungmask and torch hub
 # downloads go to the cache volume (see docker-compose.yml).
 RUN useradd --create-home --uid 1000 lungrisk \
-    && mkdir -p /home/lungrisk/.cache \
-    && chown -R lungrisk /home/lungrisk/.cache
+    && mkdir -p /home/lungrisk/.cache /home/lungrisk/state \
+    && chown -R lungrisk /home/lungrisk/.cache /home/lungrisk/state
 USER lungrisk
 
 EXPOSE 8000 8501

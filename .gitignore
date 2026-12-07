@@ -58,6 +58,7 @@ htmlcov/
 .streamlit/secrets.toml
 .env
 .env.*
+!.env.example
 
 # OS / editors
 .DS_Store

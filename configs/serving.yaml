@@ -37,3 +37,14 @@ serving:
     # At start the worker must reproduce the run's saved probabilities for this many test
     # patches from the patch files (skipped, with a note, if they are not there).
     verify_patches: 8
+
+  # Risk bands of the /api assessments: low below low_below, high from high_from on,
+  # intermediate between, applied to the assessment's risk (the fused risk when a CT job
+  # was given, else the clinical risk). These are medical thresholds: never invent them.
+  # They stay null (risk_band null, with a note) until set together with `source`, a
+  # citation (authors, title, journal, year, DOI/PMID) for cut-offs that fit the served
+  # model's outcome and horizon.
+  risk_bands:
+    low_below: null
+    high_from: null
+    source: null

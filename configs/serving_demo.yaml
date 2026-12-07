@@ -24,3 +24,12 @@ serving:
     max_nodules: 10
     target_layer: layer2 # an 8^3 map on the 32^3 demo patches (layer4: 2^3)
     verify_patches: 8
+  # SYNTHETIC DEMO ONLY: the made-up models' probability scale cut into quarters so the
+  # dashboard has bands to show. Arbitrary, with no medical meaning: never copy these to
+  # configs/serving.yaml, whose bands stay null until cut-offs with a cited source are set.
+  risk_bands:
+    low_below: 0.25
+    high_from: 0.75
+    source: >-
+      SYNTHETIC DEMO placeholder: arbitrary quarters of the probability scale, for made-up
+      models; no medical source and no medical meaning.

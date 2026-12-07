@@ -8,6 +8,7 @@ paths:
   models_dir: models # gitignored: fitted models never go in git
   predictions_dir: data/processed/predictions # per-patient outputs (gitignored)
   explanations_dir: data/processed/explanations # per-patient SHAP / saliency (gitignored)
+  api_dir: data/api # the API's database of patients and assessments (per-patient; gitignored)
 
 data:
   patient_col: patient_id # split unit: a patient is never in both train and test

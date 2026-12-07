@@ -19,8 +19,9 @@ from __future__ import annotations
 import multiprocessing as mp
 import tempfile
 import threading
+import time
 import zipfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -259,18 +260,30 @@ class CTWorker:
             raise
         logger.info("CT worker started (pid %s, %s)", proc.pid, self.info)
 
-    def _receive(self, timeout: float) -> Any:
-        if not self._conn.poll(timeout):
-            self._stop()
-            raise TimeoutError(f"The CT worker did not answer within {timeout:g} s")
-        try:
-            reply = self._conn.recv()
-        except (EOFError, OSError) as exc:
-            self._stop()
-            raise WorkerError("internal", "The CT worker stopped unexpectedly") from exc
-        if reply[0] == "ok":
-            return reply[1]
-        raise WorkerError(reply[1], reply[2])
+    def _receive(self, timeout: float, on_progress: Callable[[float], None] | None = None) -> Any:
+        """The worker's answer within ``timeout`` seconds in all; ``("progress", f)``
+        messages before it go to ``on_progress``."""
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not self._conn.poll(remaining):
+                self._stop()
+                raise TimeoutError(f"The CT worker did not answer within {timeout:g} s")
+            try:
+                reply = self._conn.recv()
+            except (EOFError, OSError) as exc:
+                self._stop()
+                raise WorkerError("internal", "The CT worker stopped unexpectedly") from exc
+            if reply[0] == "progress":
+                if on_progress is not None:
+                    try:
+                        on_progress(float(reply[1]))
+                    except Exception as exc:  # a progress report must not fail the call
+                        logger.warning("Progress callback failed: %s", type(exc).__name__)
+                continue
+            if reply[0] == "ok":
+                return reply[1]
+            raise WorkerError(reply[1], reply[2])
 
     @property
     def alive(self) -> bool:
@@ -280,18 +293,25 @@ class CTWorker:
     def pid(self) -> int | None:
         return self._proc.pid if self._proc is not None else None
 
-    def call(self, command: str, *args: Any, timeout: float) -> Any:
+    def call(
+        self,
+        command: str,
+        *args: Any,
+        timeout: float,
+        on_progress: Callable[[float], None] | None = None,
+    ) -> Any:
         """Run ``command`` in the worker (starting a new one if needed) and return its result.
 
         On timeout the worker is killed (it may be stuck on that input) and
-        :class:`TimeoutError` raised; the next call starts a fresh one.
+        :class:`TimeoutError` raised; the next call starts a fresh one. ``on_progress``
+        gets the fractions a progress-reporting command sends (ct_worker.PROGRESS_COMMANDS).
         """
         with self._lock:
             if not self.alive:
                 self._stop()
                 self._start()
             self._conn.send((command, args))
-            return self._receive(timeout)
+            return self._receive(timeout, on_progress)
 
     def _stop(self) -> None:
         proc, conn = self._proc, self._conn
@@ -396,6 +416,16 @@ class CTModel:
             path = save_uploads(uploads, tmp, max_bytes=self.max_upload_bytes)
             result = self.worker.call("predict_scan", str(path), timeout=self.timeout_s)
         return Prediction(probability=float(result["probability"]))
+
+    def analyse_path(
+        self, path: str | Path, *, on_progress: Callable[[float], None] | None = None
+    ) -> dict[str, Any]:
+        """The probability of a scan already saved by :func:`save_uploads` (CT jobs of
+        the API); ``on_progress`` gets 1.0 when it is done (one step)."""
+        result = self.worker.call("predict_scan", str(path), timeout=self.timeout_s)
+        if on_progress is not None:
+            on_progress(1.0)
+        return {"probability": float(result["probability"])}
 
     def info(self) -> dict[str, Any]:
         p = self.preprocess
@@ -551,6 +581,36 @@ class NoduleModel:
         out = Prediction(probability=max(n["probability"] for n in nodules))
         out.details.update(nodules=nodules, patient_score=PATIENT_SCORE)
         return out
+
+    def analyse_path(
+        self,
+        path: str | Path,
+        centres: Sequence[Sequence[float]],
+        *,
+        on_progress: Callable[[float], None] | None = None,
+    ) -> dict[str, Any]:
+        """Score the nodules at ``centres`` (world mm) of a scan already saved by
+        :func:`save_uploads` (CT jobs of the API), one at a time with progress.
+
+        ``nodules``: per nodule its probability, the patch the model saw and its Grad-CAM
+        map in [0, 1] ((c, c, c) float16 arrays); ``probability``: the patient score.
+        """
+        if not 1 <= len(centres) <= self.max_nodules:
+            raise UploadError(f"Give 1 to {self.max_nodules} nodule centres", 422)
+        points = [[float(v) for v in c] for c in centres]
+        result = self.worker.call(
+            "analyse_nodules", str(path), points, timeout=self.timeout_s, on_progress=on_progress
+        )
+        nodules = [
+            {"probability": n["probability"], "patch": n["patch"], "cam": n["cam"]}
+            for n in result["nodules"]
+        ]
+        return {
+            "nodules": nodules,
+            "probability": max(n["probability"] for n in nodules),
+            "patient_score": PATIENT_SCORE,
+            "feature_map_grid": result["feature_map_grid"],
+        }
 
     def info(self) -> dict[str, Any]:
         return {

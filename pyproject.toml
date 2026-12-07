@@ -29,6 +29,8 @@ dependencies = [
     # Serving
     "fastapi>=0.110",
     "python-multipart>=0.0.9", # CT scan uploads (multipart form data)
+    "sqlmodel>=0.0.22", # the dashboard API's database (SQLite)
+    "pydantic-settings>=2.7", # API deployment settings from the environment / .env
     "uvicorn[standard]>=0.29",
     "streamlit>=1.40",
     "requests>=2.31", # the Streamlit app's API client

@@ -20,6 +20,7 @@ import torch
 import yaml
 from conftest import PATCH_SIDE, make_patch_tree, write_dicom_series
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from api.main import create_app
 from lungrisk.ct.dataset import PATCHES_SUBDIR, SETTINGS_FILE, extract_patch, make_patch_transform
@@ -309,3 +310,69 @@ def test_runs_it_cannot_serve_are_refused_before_starting_a_worker(nodule_api, t
     data = {**run.config["data"], "patches_dir": str(tmp_path)}
     with pytest.raises(FileNotFoundError, match="Patch settings"):
         nodule_model(replace(run, config={**run.config, "data": data}))
+
+
+# --- /api CT jobs on the real nodule model -------------------------------------------
+
+
+def upload_job(client, files, centres=CENTRES, code="NODULE-1"):
+    nodules = [dict(zip("xyz", c, strict=True)) for c in centres]
+    data = {"patient_code": code, "nodules": json.dumps(nodules)}
+    return client.post("/api/ct/upload", files=files, data=data)
+
+
+def test_a_ct_job_scores_each_nodule_as_the_direct_endpoint(nodule_api):
+    client, cfg, result, scans = nodule_api
+    r = upload_job(client, mhd_files(scans))
+    assert r.status_code == 202, r.text
+    job = client.get(r.json()["status_url"]).json()
+    assert job["status"] == "done" and job["progress"] == 1, job
+    direct = [n["probability"] for n in post(client, mhd_files(scans)).json()["nodules"]]
+    expected = expected_probabilities(cfg, result, make_scan(), CENTRES)
+    probs = [n["malignancy_prob"] for n in job["nodules"]]
+    assert probs == pytest.approx(direct, abs=1e-5)
+    assert probs == pytest.approx(expected, abs=1e-5)
+    assert job["patient_ct_score"] == pytest.approx(max(probs))
+    assert [[n["x"], n["y"], n["z"]] for n in job["nodules"]] == CENTRES
+    assert job["run"] == result.run_dir.name and job["stage"] == "ctnodule"
+
+
+@pytest.mark.parametrize("plane", ["axial", "coronal", "sagittal"])
+def test_ct_job_slices_are_the_patch_the_model_saw(nodule_api, plane):
+    client, cfg, _, scans = nodule_api
+    url = upload_job(client, mhd_files(scans)).json()["status_url"]
+    body = client.get(f"{url}/slices", params={"nodule": 1, "plane": plane, "scale": 2}).json()
+    crop = cfg["augment"]["crop"]
+    assert body["n_slices"] == crop and body["centre_index"] == crop // 2
+    assert (body["width"], body["height"]) == (2 * crop, 2 * crop)
+    assert body["voxel_mm"] == PATCH_SETTINGS["spacing_mm"]
+    centre = body["slices"][body["centre_index"]]
+    gray = np.asarray(Image.open(io.BytesIO(base64.b64decode(centre))))
+    assert gray.shape == (2 * crop, 2 * crop)
+    middle = gray[crop - 2 : crop + 2, crop - 2 : crop + 2]
+    assert middle.mean() > gray[:4, :4].mean()  # the blob is brighter than the air around
+    alphas = [
+        np.asarray(Image.open(io.BytesIO(base64.b64decode(h))))[..., 3].max()
+        for h in body["heatmaps"]
+    ]
+    assert max(alphas) == 255  # the Grad-CAM map is scaled to a maximum of 1
+
+
+def test_the_job_reports_progress_from_the_worker(nodule_api, tmp_path):
+    client, _, _, scans = nodule_api
+    model = client.app.state.models.get("ctnodule")
+    seen = []
+    out = model.analyse_path(scans / "scan.mha", CENTRES, on_progress=seen.append)
+    assert seen == sorted(seen) and seen[-1] == 1.0 and len(seen) == 2 + len(CENTRES)
+    assert out["probability"] == max(n["probability"] for n in out["nodules"])
+    assert out["feature_map_grid"] == model.worker.info["feature_map_grid"]
+    assert all(n["patch"].dtype == np.float16 for n in out["nodules"])
+    assert all(n["cam"].min() >= 0 and n["cam"].max() <= 1 for n in out["nodules"])
+
+
+def test_a_ct_job_with_a_centre_outside_the_scan_fails_with_the_reason(nodule_api):
+    client, _, _, scans = nodule_api
+    url = upload_job(client, mhd_files(scans), [[999.0, 0.0, 0.0]]).json()["status_url"]
+    job = client.get(url).json()
+    assert job["status"] == "failed" and job["error"].startswith("Nodule 1 is outside the scan")
+    assert client.app.state.models.get("ctnodule").worker.alive

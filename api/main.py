@@ -1,8 +1,13 @@
 """LungRisk REST API: serves the trained Stage 1-3 runs (``lungrisk.serving``).
 
-Run with ``make api`` (uvicorn; docs at http://127.0.0.1:8000/docs). Settings come from
-``configs/serving.yaml``, or the file named by ``LUNGRISK_SERVING_CONFIG``. Every model
-is loaded once, at startup.
+Run with ``make api`` (uvicorn; docs at http://127.0.0.1:8000/docs). Models and thresholds
+come from ``configs/serving.yaml``, or the file named by ``LUNGRISK_SERVING_CONFIG``;
+deployment settings (database, CORS origins) from the environment or ``.env``
+(``api.settings``). Every model is loaded once, at startup.
+
+``/api/...`` (``api.dashboard``) serves the Next.js dashboard: assessments saved per
+patient, CT jobs with progress and Grad-CAM slices, statistics and model metrics. The
+endpoints below serve the Streamlit app.
 
 * ``POST /predict/clinical``: patient details (JSON) -> the clinical model's risk,
   PLCOm2012's risk, the top SHAP factors in words and a waterfall figure.
@@ -14,10 +19,13 @@ is loaded once, at startup.
 
 ``serving.notice`` (set in ``configs/serving_demo.yaml``, the synthetic demo of
 ``make demo``) is returned by /health, /models and every prediction as ``notice``.
+Errors have one format: ``{"detail": text, "code": word, "disclaimer"}`` (``api.errors``).
 
 This process holds the clinical and fusion models (scikit-learn / xgboost, shap) and
 never imports torch; the CT models run in separate worker processes (see CLAUDE.md).
-Request bodies (clinical values, scans, file names) are not logged or stored.
+Request bodies (clinical values, scans, file names) are never logged. Only ``/api``
+stores assessments (in the API's database, under the gitignored ``paths.api_dir``);
+uploaded scans are deleted once scored.
 
 Research prototype. Not a medical device; not for clinical use.
 """
@@ -26,19 +34,17 @@ from __future__ import annotations
 
 import base64
 import math
-import os
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import (
     BaseModel,
-    BeforeValidator,
     ConfigDict,
     Field,
     StrictFloat,
@@ -48,6 +54,17 @@ from pydantic import (
 )
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from api.dashboard import CT_UPLOAD_PATH, setup_dashboard
+from api.dashboard import router as dashboard_router
+from api.errors import VALIDATION_CODE, code_for, error_body, error_responses
+from api.schemas import (
+    Coordinate,
+    FeatureValue,
+    HealthResponse,
+    ModelsResponse,
+    readable_errors,
+)
+from api.settings import DEFAULT_CONFIG, Settings
 from lungrisk import __version__
 from lungrisk.common.config import load_config
 from lungrisk.common.log import get_logger
@@ -58,30 +75,17 @@ from lungrisk.serving.tabular import MAX_TOP_FACTORS, TOP_FACTORS
 
 logger = get_logger(__name__)
 
-CONFIG_ENV = "LUNGRISK_SERVING_CONFIG"
-DEFAULT_CONFIG = "configs/serving.yaml"
+CONFIG_ENV = "LUNGRISK_SERVING_CONFIG"  # Settings.serving_config
+__all__ = ["CONFIG_ENV", "DEFAULT_CONFIG", "app", "create_app", "serving_notice"]
 CT_NODULES_PATH = "/predict/ct"
 CT_SCAN_PATH = "/predict/ct/scan"
-UPLOAD_PATHS = (CT_NODULES_PATH, CT_SCAN_PATH)
+UPLOAD_PATHS = (CT_NODULES_PATH, CT_SCAN_PATH, CT_UPLOAD_PATH)
 _MULTIPART_SLACK = 1 << 20  # form boundaries, headers and fields around the uploaded files
 
 Stage = Literal["clinical", "ct", "ctnodule", "fusion"]
 
 
 # --- request validation --------------------------------------------------------------
-
-
-def _feature_value(value: Any) -> Any:
-    """A clinical value: a number, text or null (unknown), with one clear message."""
-    if value is None or isinstance(value, str):
-        return value
-    if isinstance(value, int | float) and not isinstance(value, bool):
-        return value
-    raise ValueError(f"must be a number, text or null, not {type(value).__name__}")
-
-
-FeatureValue = Annotated[Any, BeforeValidator(_feature_value)]
-Coordinate = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 
 
 class ClinicalRequest(BaseModel):
@@ -115,16 +119,6 @@ NODULES_HELP = (
     'JSON list of nodule centres in world coordinates (mm), e.g. [{"x": -80.5, "y": 42.0, '
     '"z": -150.25}]'
 )
-
-
-def readable_errors(errors: list[dict[str, Any]]) -> list[str]:
-    """``field.path: message`` for each validation error (no request values)."""
-    out = []
-    for err in errors:
-        loc = [str(x) for x in err.get("loc", ()) if x not in ("body", "query", "form")]
-        msg = str(err.get("msg", "invalid")).removeprefix("Value error, ")
-        out.append(f"{'.'.join(loc)}: {msg}" if loc else msg)
-    return out
 
 
 def parse_centres(text: str) -> list[list[float]]:
@@ -270,18 +264,23 @@ def serving_notice(cfg: dict[str, Any]) -> str | None:
     return notice.strip() if notice is not None else None
 
 
-def create_app(config: dict[str, Any] | str | Path | None = None) -> FastAPI:
-    """The API; models are loaded at startup from ``config`` (a dict or a YAML path)."""
+def create_app(
+    config: dict[str, Any] | str | Path | None = None,
+    *,
+    settings: Settings | None = None,
+    load: Callable[[dict[str, Any]], ServedModels] = load_models,
+) -> FastAPI:
+    """The API; models are loaded at startup (``load``, default :func:`load_models`) from
+    ``config`` (a dict or a YAML path; default ``settings.serving_config``). ``settings``
+    default to the environment and ``.env``."""
+    settings = settings if settings is not None else Settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        cfg = (
-            config
-            if isinstance(config, dict)
-            else load_config(config or os.environ.get(CONFIG_ENV, DEFAULT_CONFIG))
-        )
+        cfg = config if isinstance(config, dict) else load_config(config or settings.serving_config)
         app.state.notice = serving_notice(cfg)
-        models = load_models(cfg)
+        app.state.dashboard = setup_dashboard(cfg, settings)
+        models = load(cfg)
         app.state.models = models
         limits = [
             m.max_upload_bytes for s in ("ct", NODULE_STAGE) if (m := models.get(s)) is not None
@@ -291,6 +290,7 @@ def create_app(config: dict[str, Any] | str | Path | None = None) -> FastAPI:
             yield
         finally:
             models.close()
+            app.state.dashboard.close()
 
     app = FastAPI(
         title="LungRisk API",
@@ -301,23 +301,18 @@ def create_app(config: dict[str, Any] | str | Path | None = None) -> FastAPI:
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        code = getattr(exc, "code", None) or code_for(exc.status_code)
         return JSONResponse(
-            {"detail": exc.detail, "disclaimer": DISCLAIMER},
+            error_body(exc.detail, code),
             status_code=exc.status_code,
             headers=getattr(exc, "headers", None),
         )
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
-        errors = [{k: e[k] for k in ("type", "loc", "msg") if k in e} for e in exc.errors()]
-        return JSONResponse(
-            {
-                "detail": jsonable_encoder(errors),
-                "errors": readable_errors(errors),
-                "disclaimer": DISCLAIMER,
-            },
-            status_code=422,
-        )
+        words = readable_errors([dict(e) for e in exc.errors()])
+        detail = "; ".join(words) or "Invalid request"
+        return JSONResponse(error_body(detail, VALIDATION_CODE, words), status_code=422)
 
     @app.middleware("http")
     async def limit_upload(request: Request, call_next: Callable) -> Any:
@@ -331,27 +326,35 @@ def create_app(config: dict[str, Any] | str | Path | None = None) -> FastAPI:
             and int(length) > limit + _MULTIPART_SLACK
         ):
             return JSONResponse(
-                {
-                    "detail": f"Upload is larger than the limit of {limit / 2**20:.0f} MB",
-                    "disclaimer": DISCLAIMER,
-                },
+                error_body(
+                    f"Upload is larger than the limit of {limit / 2**20:.0f} MB", code_for(413)
+                ),
                 status_code=413,
             )
         return await call_next(request)
 
+    # Outermost, so error answers carry the CORS headers too. Credentials (cookies) are
+    # not used: the API has no sign-in.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_methods=["GET", "POST"],
+        allow_headers=["*"],
+    )
+    app.include_router(dashboard_router)
+
     @app.get("/health")
-    def health(request: Request) -> dict[str, Any]:
+    def health(request: Request) -> HealthResponse:
         status = _models(request).status
-        return {
-            "status": "ok",
-            "version": __version__,
-            "models": {s: status[s].to_dict() for s in STAGES if s in status},
-            "notice": _notice(request),
-            "disclaimer": DISCLAIMER,
-        }
+        return HealthResponse(
+            status="ok",
+            version=__version__,
+            models={s: status[s].to_dict() for s in STAGES if s in status},
+            notice=_notice(request),
+        )
 
     @app.get("/models")
-    def models(request: Request) -> dict[str, Any]:
+    def models(request: Request) -> ModelsResponse:
         served = _models(request)
         out = {}
         for stage in STAGES:
@@ -360,9 +363,16 @@ def create_app(config: dict[str, Any] | str | Path | None = None) -> FastAPI:
                 out[stage] = {"available": True, **model.info()}
             elif stage in served.status:
                 out[stage] = {"stage": stage, **served.status[stage].to_dict()}
-        return {"models": out, "notice": _notice(request), "disclaimer": DISCLAIMER}
+        return ModelsResponse(models=out, notice=_notice(request))
 
-    @app.get("/models/{stage}/calibration", response_class=FileResponse)
+    @app.get(
+        "/models/{stage}/calibration",
+        response_class=FileResponse,
+        responses={
+            200: {"content": {"image/png": {}}, "description": "The calibration plot"},
+            **error_responses(404, 422, 503),
+        },
+    )
     def calibration(request: Request, stage: Stage) -> FileResponse:
         """The served run's test-set calibration plot (aggregate; no per-patient data)."""
         model = _served(request, stage)
@@ -372,7 +382,7 @@ def create_app(config: dict[str, Any] | str | Path | None = None) -> FastAPI:
             raise HTTPException(404, f"Run {model.run.name!r} has no test calibration plot")
         return FileResponse(path, media_type="image/png")
 
-    @app.post("/predict/clinical")
+    @app.post("/predict/clinical", responses=error_responses(422, 503))
     def predict_clinical(request: Request, body: ClinicalRequest) -> ClinicalResponse:
         model = _served(request, "clinical")
         for name, value in body.features.items():
@@ -392,13 +402,13 @@ def create_app(config: dict[str, Any] | str | Path | None = None) -> FastAPI:
             waterfall_png=d.get("waterfall_png"),
         )
 
-    @app.post("/predict/fusion")
+    @app.post("/predict/fusion", responses=error_responses(422, 503))
     def predict_fusion(request: Request, body: FusionRequest) -> PredictionResponse:
         model = _served(request, "fusion")
         pred = _predict(lambda: model.predict(body.probabilities, explain=body.explain))
         return PredictionResponse(**_fields(request, model, pred))
 
-    @app.post(CT_NODULES_PATH)
+    @app.post(CT_NODULES_PATH, responses=error_responses(413, 415, 422, 503))
     def predict_ct(
         request: Request,
         files: Annotated[
@@ -429,7 +439,7 @@ def create_app(config: dict[str, Any] | str | Path | None = None) -> FastAPI:
             target_layer=model.target_layer,
         )
 
-    @app.post(CT_SCAN_PATH)
+    @app.post(CT_SCAN_PATH, responses=error_responses(413, 415, 422, 503))
     def predict_ct_scan(
         request: Request,
         files: Annotated[list[UploadFile], File(description="The scan, as for /predict/ct")],

@@ -5,10 +5,12 @@ from sklearn.metrics import roc_auc_score
 from lungrisk.common.metrics import (
     bootstrap_auc_ci,
     bootstrap_auc_difference,
+    calibration_points,
     calibration_slope_intercept,
     evaluate_binary,
     plot_calibration,
     plot_calibration_comparison,
+    roc_points,
     sensitivity_at_specificity,
     sensitivity_specificity,
 )
@@ -291,3 +293,61 @@ def test_sensitivity_specificity_at_a_threshold():
     assert sensitivity_specificity(y, p, np.inf) == (0.0, 1.0)
     with pytest.raises(ValueError, match="NaN"):
         sensitivity_specificity(y, p, np.nan)
+
+
+# --- ROC and calibration points (the dashboard's curves) -------------------------------
+
+
+def test_roc_points_run_from_0_0_to_1_1_and_keep_the_auc(scores):
+    y, p = scores
+    y_copy, p_copy = y.copy(), p.copy()
+    points = roc_points(y, p)
+    assert points[0] == {"fpr": 0.0, "tpr": 0.0} and points[-1] == {"fpr": 1.0, "tpr": 1.0}
+    fpr, tpr = [q["fpr"] for q in points], [q["tpr"] for q in points]
+    assert fpr == sorted(fpr) and tpr == sorted(tpr)
+    assert np.trapezoid(tpr, fpr) == pytest.approx(roc_auc_score(y, p))
+    assert all(set(q) == {"fpr", "tpr"} for q in points)  # no thresholds (scores)
+    assert np.array_equal(y, y_copy) and np.array_equal(p, p_copy)
+
+
+@pytest.mark.parametrize("strategy", ["uniform", "quantile"])
+@pytest.mark.parametrize("n_bins", [1, 5, 10])
+def test_calibration_points_match_the_calibration_plot(scores, strategy, n_bins):
+    from sklearn.calibration import calibration_curve
+
+    y, p = scores
+    points = calibration_points(y, p, n_bins=n_bins, strategy=strategy)
+    frac, mean = calibration_curve(y, p, n_bins=n_bins, strategy=strategy)
+    assert [q["observed"] for q in points] == pytest.approx(list(frac))
+    assert [q["mean_predicted"] for q in points] == pytest.approx(list(mean))
+    assert sum(q["count"] for q in points) == len(y)
+    assert all(q["count"] > 0 for q in points)
+
+
+def test_calibration_points_skip_empty_bins():
+    y = np.array([0, 1, 0, 1])
+    p = np.array([0.05, 0.08, 0.92, 0.97])
+    assert calibration_points(y, p, n_bins=10) == [
+        {"mean_predicted": pytest.approx(0.065), "observed": 0.5, "count": 2},
+        {"mean_predicted": pytest.approx(0.945), "observed": 0.5, "count": 2},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("y", "p", "kwargs", "match"),
+    [
+        ([0, 1], [0.1, np.nan], {}, "NaN"),
+        ([0, 0], [0.1, 0.2], {}, "both classes"),
+        ([0, 1], [0.1], {}, "Length"),
+        ([0, 1], [0.1, 1.2], {}, r"\[0, 1\]"),
+        ([], [], {}, "both classes"),
+        ([0, 1], [0.1, 0.2], {"n_bins": 0}, "n_bins"),
+        ([0, 1], [0.1, 0.2], {"strategy": "other"}, "strategy"),
+    ],
+)
+def test_curve_point_errors(y, p, kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        calibration_points(y, p, **kwargs)
+    if not kwargs:
+        with pytest.raises(ValueError, match=match):
+            roc_points(y, p)

@@ -14,12 +14,17 @@ services:
     command: ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       LUNGRISK_SERVING_CONFIG: ${LUNGRISK_SERVING_CONFIG:-configs/serving.yaml}
+      # The dashboard's database and CT job files (per patient): data/ is read-only here.
+      LUNGRISK_DATABASE_URL: sqlite:////home/lungrisk/state/lungrisk.db
+      LUNGRISK_CT_JOBS_DIR: /home/lungrisk/state/ct_jobs
+      LUNGRISK_CORS_ORIGINS: ${LUNGRISK_CORS_ORIGINS:-http://localhost:3000}
     volumes:
       - ./configs:/app/configs:ro
       - ./data:/app/data:ro
       - ./models:/app/models:ro
       - ./reports:/app/reports:ro
       - model-cache:/home/lungrisk/.cache # lungmask / torch hub weights, downloaded once
+      - api-state:/home/lungrisk/state
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:
@@ -50,3 +55,4 @@ services:
 
 volumes:
   model-cache:
+  api-state:

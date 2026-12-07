@@ -1,6 +1,7 @@
 """The REST API end to end, on trained synthetic runs of all three stages (no real data)."""
 
 import base64
+import json
 import logging
 import math
 from pathlib import Path
@@ -160,8 +161,9 @@ def test_validation_errors_are_listed_in_words(api):
         "other: Extra inputs are not permitted",
         "top_k: Input should be a valid integer, unable to parse string as an integer",
     ]
-    assert out["disclaimer"] == DISCLAIMER
-    assert all(set(e) == {"type", "loc", "msg"} for e in out["detail"])  # no input echoed
+    assert out["disclaimer"] == DISCLAIMER and out["code"] == "validation_error"
+    assert out["detail"] == "; ".join(out["errors"])  # one text, no input echoed
+    assert "many" not in out["detail"]
 
 
 @pytest.mark.parametrize(
@@ -413,3 +415,66 @@ def test_unset_plcom2012_coefficients_are_never_filled_in(plco_api, tmp_path):
             assert "not set yet" in out.json()["plcom2012"]["note"]
     finally:
         (run_dir / "config.yaml").write_text(yaml.safe_dump(saved))
+
+
+# --- /api (dashboard) on the trained runs ----------------------------------------------
+
+
+def test_a_dashboard_assessment_is_the_served_clinical_models(api):
+    client, info = api
+    preds = saved(info, "clinical")
+    table = info["clinical_df"].set_index("patient_id")
+    pid = preds.query("split == 'test'").index[0]
+    body = {"patient": {"code": "TEST-1"}, "features": request_features(table.loc[pid], FEATURES)}
+    r = client.post("/api/predict/clinical", json=body)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["assessment"]["clinical_risk"] == pytest.approx(preds.loc[pid, "prob"])
+    shaps = [abs(f["shap"]) for f in out["top_shap"]]
+    assert shaps == sorted(shaps, reverse=True)  # largest first
+    assert {f["feature"] for f in out["top_shap"]} == set(FEATURES)  # all 3 (fewer than 8)
+    assert out["assessment"]["risk_band"] is None and "not set" in out["risk_band_note"]
+    assert out["plco_note"] and out["assessment"]["plco_risk"] is None
+    assert out["runs"] == {"clinical": info["clinical"].run_dir.name}
+
+
+def test_a_whole_scan_ct_job_and_the_fused_risk_reproduce_the_saved_predictions(api):
+    client, info = api
+    preds = {s: saved(info, s) for s in ("clinical", "ct", "fusion")}
+    table = info["clinical_df"].set_index("patient_id")
+    pid = preds["fusion"].query("split == 'test'").index[0]
+    with open(info["scans"][pid], "rb") as f:
+        r = client.post(
+            "/api/ct/upload", files={"files": ("scan.nii.gz", f)}, data={"patient_code": "FUSE-1"}
+        )
+    assert r.status_code == 202, r.text
+    job = client.get(r.json()["status_url"]).json()
+    assert job["status"] == "done" and job["stage"] == "ct" and job["nodules"] == []
+    assert job["patient_ct_score"] == pytest.approx(
+        preds["ct"].loc[pid, "prob"], abs=PROB_TOLERANCE
+    )
+    body = {
+        "patient": {"code": "FUSE-1"},
+        "features": request_features(table.loc[pid], FEATURES),
+        "ct_job_id": job["job_id"],
+    }
+    out = client.post("/api/predict/clinical", json=body).json()
+    a = out["assessment"]
+    assert a["fused_risk"] == pytest.approx(preds["fusion"].loc[pid, "prob"], abs=PROB_TOLERANCE)
+    assert a["risk"] == a["fused_risk"] and out["warnings"] == []
+    assert set(out["runs"]) == {"clinical", "ct", "fusion"}
+
+
+def test_dashboard_metrics_are_the_served_runs_saved_test_metrics(api):
+    client, info = api
+    stages = {s["stage"]: s for s in client.get("/api/model/metrics").json()["stages"]}
+    for stage in ("clinical", "ct", "fusion"):
+        saved_metrics = json.loads((info[stage].run_dir / "metrics.json").read_text())["test"]
+        assert stages[stage]["available"] and stages[stage]["run"] == info[stage].run_dir.name
+        assert stages[stage]["auc"] == pytest.approx(saved_metrics["auc"])
+        assert stages[stage]["brier"] == pytest.approx(saved_metrics["brier"])
+        assert stages[stage]["n"] == saved_metrics["n"]
+        assert stages[stage]["roc"][-1] == {"fpr": 1.0, "tpr": 1.0}
+        assert sum(p["count"] for p in stages[stage]["calibration"]) == saved_metrics["n"]
+    assert stages["ctnodule"]["available"] is False
+    assert "fusion_minus_ct" in stages["fusion"]["auc_difference"]

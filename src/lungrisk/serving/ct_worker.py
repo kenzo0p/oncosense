@@ -19,7 +19,8 @@ Nothing about an upload is cached.
 Protocol (:func:`serve`): the parent sends ``(command, args)`` and gets back
 ``("ok", result)`` or ``("error", kind, message)``; ``kind`` is ``"scan"`` when the file
 cannot be read or prepared as a CT scan (the client's fault), else ``"internal"``.
-``None`` stops the worker.
+Commands in :data:`PROGRESS_COMMANDS` may first send ``("progress", fraction)`` messages
+(0 to 1). ``None`` stops the worker.
 """
 
 from __future__ import annotations
@@ -250,6 +251,48 @@ def predict_nodules(path: str, centres: list[list[float]]) -> dict[str, Any]:
     return {"nodules": nodules}
 
 
+def analyse_nodules(
+    path: str,
+    centres: list[list[float]],
+    progress: Callable[[float], None] | None = None,
+) -> dict[str, Any]:
+    """Score the nodules at ``centres`` (world mm) of a scan one at a time, as
+    :func:`predict_nodules` (same patches, model and Grad-CAM) but without figures.
+
+    For each nodule: its probability, the centre-cropped patch the model saw and its
+    Grad-CAM map scaled to [0, 1], both (c, c, c) float16 (z, y, x), for the caller to
+    keep with that patient's explanations. ``progress(fraction)`` follows each step.
+    """
+    import torch
+
+    from lungrisk.explain.saliency import normalize_map
+
+    _need("nodule")
+    report = progress or (lambda fraction: None)
+    if not centres:
+        raise ScanError("Give at least one nodule centre")
+    image = _read_scan(path)
+    report(0.2)
+    patches = nodule_patches(image, centres)  # every centre is checked before scoring
+    report(0.3)
+    nodules = []
+    for i in range(len(patches)):
+        x = _model_input(patches[i : i + 1])
+        with torch.no_grad():
+            logit = _state["model"](x).reshape(-1)[0]
+        scaled, raw_max = normalize_map(_state["cam"](x)[0])
+        nodules.append(
+            {
+                "probability": float(torch.sigmoid(logit.float()).item()),
+                "cam_max": raw_max,
+                "patch": x[0, 0].cpu().numpy().astype(np.float16),
+                "cam": scaled.astype(np.float16),
+            }
+        )
+        report(0.3 + 0.7 * (i + 1) / len(patches))
+    return {"nodules": nodules, "feature_map_grid": list(_state["grid"]), "crop": _state["crop"]}
+
+
 def verify_patches(files: list[str], saved: list[float], amp: bool) -> dict[str, float]:
     """Largest difference between the model's probabilities for saved patch files (read as
     in training) and the run's saved ones, with the tolerance Stage 4 uses."""
@@ -303,14 +346,31 @@ def sleep(seconds: float) -> None:
     time.sleep(seconds)
 
 
+def sleep_with_progress(
+    seconds: float, steps: int, progress: Callable[[float], None] | None = None
+) -> int:
+    """Report ``steps`` progress messages over ``seconds`` (tests of the protocol)."""
+    import time
+
+    for i in range(steps):
+        time.sleep(seconds / max(steps, 1))
+        if progress is not None:
+            progress((i + 1) / steps)
+    return steps
+
+
 COMMANDS: dict[str, Callable[..., Any]] = {
     "predict_scan": predict_scan,
     "cached_probabilities": cached_probabilities,
     "predict_nodules": predict_nodules,
+    "analyse_nodules": analyse_nodules,
     "verify_patches": verify_patches,
     "loaded_modules": loaded_modules,
     "sleep": sleep,
+    "sleep_with_progress": sleep_with_progress,
 }
+# Commands that take a ``progress`` callback (sent to the parent as ("progress", f)).
+PROGRESS_COMMANDS = frozenset({"analyse_nodules", "sleep_with_progress"})
 
 
 def serve(conn: Connection, init_kwargs: dict[str, Any]) -> None:
@@ -331,8 +391,11 @@ def serve(conn: Connection, init_kwargs: dict[str, Any]) -> None:
             conn.close()
             return
         command, args = message
+        kwargs = {}
+        if command in PROGRESS_COMMANDS:
+            kwargs["progress"] = lambda fraction: conn.send(("progress", float(fraction)))
         try:
-            conn.send(("ok", COMMANDS[command](*args)))
+            conn.send(("ok", COMMANDS[command](*args, **kwargs)))
         except ScanError as exc:
             conn.send(("error", "scan", str(exc)))
         except Exception as exc:

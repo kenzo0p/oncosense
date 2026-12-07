@@ -322,6 +322,51 @@ class CalibrationFit:
         return {"calibration_slope": self.slope, "calibration_intercept": self.intercept}
 
 
+def roc_points(y_true: ArrayLike, y_prob: ArrayLike) -> list[dict[str, float]]:
+    """The ROC curve as ``[{"fpr", "tpr"}]`` from (0, 0) to (1, 1), for plotting.
+
+    ``sklearn.metrics.roc_curve`` with collinear points dropped; the thresholds (the
+    model's scores) are left out, so only rates, never single predictions, are returned.
+    """
+    from sklearn.metrics import roc_curve
+
+    y_true, y_prob = _validate_binary_inputs(y_true, y_prob)
+    fpr, tpr, _ = roc_curve(y_true, y_prob, drop_intermediate=True)
+    return [{"fpr": float(f), "tpr": float(t)} for f, t in zip(fpr, tpr, strict=True)]
+
+
+def calibration_points(
+    y_true: ArrayLike, y_prob: ArrayLike, *, n_bins: int = 10, strategy: str = "uniform"
+) -> list[dict[str, float | int]]:
+    """The points of :func:`plot_calibration`, one per non-empty bin: ``mean_predicted``,
+    ``observed`` (fraction of positives) and ``count``.
+
+    Binned exactly as ``sklearn.calibration.calibration_curve`` (which the plot uses), so
+    the points match the saved figure; it does not return the counts, hence the copy.
+    """
+    y_true, y_prob = _validate_binary_inputs(y_true, y_prob)
+    if not isinstance(n_bins, int) or isinstance(n_bins, bool) or n_bins < 1:
+        raise ValueError("n_bins must be a positive integer")
+    if strategy == "uniform":
+        bins = np.linspace(0.0, 1.0, n_bins + 1)
+    elif strategy == "quantile":
+        bins = np.percentile(y_prob, np.linspace(0, 1, n_bins + 1) * 100)
+    else:
+        raise ValueError("strategy must be 'uniform' or 'quantile'")
+    ids = np.searchsorted(bins[1:-1], y_prob)
+    sums = np.bincount(ids, weights=y_prob, minlength=n_bins)
+    positives = np.bincount(ids, weights=y_true, minlength=n_bins)
+    counts = np.bincount(ids, minlength=n_bins)
+    return [
+        {
+            "mean_predicted": float(sums[i] / counts[i]),
+            "observed": float(positives[i] / counts[i]),
+            "count": int(counts[i]),
+        }
+        for i in np.flatnonzero(counts)
+    ]
+
+
 def calibration_slope_intercept(
     y_true: ArrayLike, y_prob: ArrayLike, *, max_iter: int = 100
 ) -> CalibrationFit:

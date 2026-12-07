@@ -16,6 +16,7 @@ paths:
   models_dir: data/demo/models
   predictions_dir: data/demo/predictions
   explanations_dir: data/demo/explanations
+  api_dir: data/demo/api # the demo API's database of made-up patients' assessments
 
 data:
   clinical_path: data/demo/clinical.csv

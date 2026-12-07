@@ -322,6 +322,7 @@ WRITES = [
     ("paths", "models_dir"),
     ("paths", "predictions_dir"),
     ("paths", "explanations_dir"),
+    ("paths", "api_dir"),
     ("data", "clinical_path"),
     ("data", "patches_dir"),
     ("data", "splits_json"),

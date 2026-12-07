@@ -7,8 +7,10 @@ Pipeline: Stage 1 `clinical/` (tabular risk model) → Stage 2 `ct/` (CT imaging
 Stage 3 `fusion/` (clinical + CT) → Stage 4 `explain/` (SHAP, saliency). Shared code is in
 `common/`. Public datasets (LUNA16, LUNA25, NLST; paths in `datasets:` of
 `configs/base.yaml`): tables in `common/datasets.py`, scans in `ct/io.py`, audit in
-`notebooks/01_data_audit.ipynb`. Serving: `serving/` (served runs), `api/` (FastAPI), `app/` (Streamlit, an API
-client only), `Dockerfile` + `docker-compose.yml`. Report: `report.py` (aggregates of saved
+`notebooks/01_data_audit.ipynb`. Serving: `serving/` (served runs), `api/` (FastAPI; `/api/...` for the Next.js dashboard
+in `api/dashboard.py`, SQLite via SQLModel in `api/db.py`, `.env` settings in
+`api/settings.py`), `app/` (Streamlit, an API client only), `Dockerfile` +
+`docker-compose.yml`. Report: `report.py` (aggregates of saved
 runs into `reports/`, `scripts/make_report_figures.py`). Settings: `configs/*.yaml`
 (`configs/serving.yaml` for the API, `configs/report.yaml` for the report).
 
@@ -112,5 +114,9 @@ The Makefile uses `.venv/bin/python` when it exists. Python 3.11 only.
   values, uploaded scans or upload file names.
 - Per-patient explanations (SHAP values, saliency maps, overlays of scans) go to
   `paths.explanations_dir` (gitignored), never `reports/`; reports hold aggregates only.
+  The API's database (patients under pseudonymous codes, assessments) lives in
+  `paths.api_dir` (gitignored); API errors are `{detail, code}` (`api/errors.py`).
+- `serving.risk_bands` cut-offs are medical thresholds: `null` in `configs/serving.yaml`
+  until set with a cited `source` (the demo's placeholders are labelled arbitrary).
   Explanation text says "associated with higher predicted risk", never "causes"
   (`lungrisk.explain.wording`).

@@ -253,6 +253,45 @@ def test_timeout_kills_the_worker_and_the_next_call_starts_a_new_one(served_ct):
     assert model.worker.alive and model.worker.pid != pid
 
 
+def test_progress_messages_reach_the_caller_before_the_answer(served_ct):
+    model, _, _ = served_ct
+    seen = []
+    assert (
+        model.worker.call("sleep_with_progress", 0.2, 4, timeout=30, on_progress=seen.append) == 4
+    )
+    assert seen == [0.25, 0.5, 0.75, 1.0]
+    assert model.worker.call("sleep_with_progress", 0.0, 2, timeout=30) == 2  # no callback
+
+
+def test_a_failing_progress_callback_does_not_fail_the_call(served_ct):
+    model, _, _ = served_ct
+
+    def broken(fraction):
+        raise RuntimeError("callback broke")
+
+    assert model.worker.call("sleep_with_progress", 0.0, 3, timeout=30, on_progress=broken) == 3
+    assert model.worker.alive
+
+
+def test_the_timeout_counts_the_whole_call_not_each_progress_message(served_ct):
+    model, _, _ = served_ct
+    with pytest.raises(TimeoutError):  # 40 messages over 4 s; each within the timeout
+        model.worker.call("sleep_with_progress", 4.0, 40, timeout=1.0, on_progress=lambda f: None)
+    assert not model.worker.alive
+    assert model.worker.call("sleep_with_progress", 0.0, 1, timeout=60) == 1  # a fresh worker
+
+
+def test_a_saved_scan_scores_as_its_upload(served_ct, tmp_path):
+    model, run, info = served_ct
+    pid = run.predictions.query("split == 'test'")["patient_id"].iloc[0]
+    with open(info["scans"][pid], "rb") as f:
+        uploaded = model.predict_upload([(f, "scan.nii.gz")]).probability
+    seen = []
+    out = model.analyse_path(info["scans"][pid], on_progress=seen.append)
+    assert out["probability"] == pytest.approx(uploaded, abs=PROB_TOLERANCE)
+    assert seen == [1.0]
+
+
 def test_a_run_the_worker_does_not_reproduce_is_refused(served_ct):
     _, run, _ = served_ct
     preds = run.predictions.copy()

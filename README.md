@@ -560,13 +560,50 @@ decision-support prototype, not for clinical use"; each result is a card with it
 figures (waterfall, Grad-CAM per nodule) and the run's test AUC, Brier score and
 calibration plot. A combined card below the tabs uses the fusion model when it is served.
 
+### Dashboard API (`/api`)
+
+The same process serves `/api/...` for a separate dashboard (e.g. Next.js on
+http://localhost:3000, allowed by CORS). It keeps patients, assessments and CT jobs in
+SQLite (`paths.api_dir`, default `data/api/lungrisk.db`, gitignored). Deployment settings
+come from the environment or `.env` (copy `.env.example`): `LUNGRISK_SERVING_CONFIG`,
+`LUNGRISK_DATABASE_URL`, `LUNGRISK_CT_JOBS_DIR`, `LUNGRISK_CORS_ORIGINS`. The full
+schema is at http://127.0.0.1:8000/openapi.json.
+
+| Endpoint | |
+|---|---|
+| `POST /api/predict/clinical` | `{"patient": {"code": "PT-001"} or {"id": 1}, "features": {...}, "ct_job_id": null}` -> the saved assessment: clinical risk, PLCOm2012 risk, CT score and fused risk (with a finished CT job), risk band, model version; and the top 8 SHAP values `[{feature, value, shap, ...}]` |
+| `POST /api/ct/upload` | multipart `files` (as `/predict/ct`), `patient_code` or `patient_id`, and optionally `nodules` (JSON `[{"x", "y", "z", "diameter_mm"}]`, world mm) -> a job id (202); scored in the background by the nodule model (with `nodules`) or the whole-scan model (without) |
+| `GET /api/ct/jobs/{id}` | status (`queued` / `running` / `done` / `failed`), progress 0-1, error; when done: `nodules` `[{id, x, y, z, diameter_mm, malignancy_prob}]` and `patient_ct_score` |
+| `GET /api/ct/jobs/{id}/slices?nodule=1&plane=axial` | every slice of the nodule's patch (base64 grey PNG) and the matching Grad-CAM heatmaps (RGBA PNG, same size, alpha = the map) |
+| `GET /api/patients`, `GET /api/patients/{id}` | patients with their latest assessment; one patient with all assessments and CT jobs |
+| `GET /api/assessments?limit&offset&risk_band&patient_id` | assessments, newest first |
+| `GET /api/stats?weeks=12` | counts per risk band, assessments per week, mean risks, CT jobs per status |
+| `GET /api/model/metrics` | each served run's saved test AUC (95% CI), Brier score, ROC points and calibration points (binned as its calibration plot) |
+
+- Errors always look like `{"detail": "...", "code": "ct_job_not_done", "disclaimer": "..."}`;
+  invalid requests (`code: validation_error`) also list `errors`, one line per problem.
+- Patients are stored under a pseudonymous `code` (letters, digits, `-`, `_`; no spaces,
+  so not a name) with age and sex. Use study codes only, never names or record numbers.
+- Risk bands use `serving.risk_bands` (`low_below`, `high_from`, `source`). They are
+  medical thresholds, so `configs/serving.yaml` leaves them `null` until cut-offs with a
+  cited source are set; until then `risk_band` is `null` with `risk_band_note`. The demo
+  config has arbitrary placeholder bands, labelled as such.
+- There is no nodule detector and no measurement: nodule centres (and the diameter, if
+  the reader measured one) come with the upload. The uploaded scan is deleted when its job
+  ends; each nodule's patch and Grad-CAM map are kept in `paths.explanations_dir`
+  (`api_ct_jobs/`, gitignored) for `/slices`. A job left unfinished by a restart is marked
+  failed.
+- The fused risk is only given when the served fusion run was trained on the exact
+  clinical and CT runs that produced the scores; otherwise `warnings` says why.
+
 ### Docker
 
 `make docker` (`docker compose up --build`) runs the API (http://127.0.0.1:8000/docs) and
 the app (http://127.0.0.1:8501) from one image (`Dockerfile`, Python 3.11, CPU torch).
 `configs/`, `data/`, `models/` and `reports/` are mounted read-only, never copied into the
-image (`.dockerignore`); lungmask weights go to a cache volume. Both ports listen on this
-machine only.
+image (`.dockerignore`); lungmask weights go to a cache volume, and the dashboard's
+database and CT job files to the `api-state` volume. Both ports listen on this machine
+only.
 
 ### Synthetic demo
 
