@@ -177,12 +177,12 @@ def test_api_serves_xgboost_and_the_ct_model_without_loading_torch(served_stages
         from api.main import create_app
         with TestClient(create_app(sys.argv[1])) as client:
             health = client.get("/health").json()["models"]
-            assert all(m["available"] for m in health.values()), health
+            assert all(health[s]["available"] for s in ("clinical", "ct", "fusion")), health
             body = {"features": {"num_signal": 0.5, "num_noise": 0.1, "cat_a": "x"}}
             r = client.post("/predict/clinical", json=body)  # xgboost + shap, here
             assert r.status_code == 200, r.text
             with open(sys.argv[2], "rb") as f:  # torch, in the worker process
-                r = client.post("/predict/ct", files={"file": ("scan.nii.gz", f)})
+                r = client.post("/predict/ct/scan", files={"files": ("scan.nii.gz", f)})
             assert r.status_code == 200, r.text
             worker = client.app.state.models.get("ct").worker.call("loaded_modules", timeout=60)
         assert "xgboost" in sys.modules and "shap" in sys.modules

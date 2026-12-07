@@ -12,8 +12,12 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:  # the Streamlit app imports this module; keep its imports light
     from lungrisk.explain.runs import StageRun
 
-STAGES = ("clinical", "ct", "fusion")  # fusion last: it depends on the other two
+# ctnodule: the nodule malignancy model (lungrisk.ct.train.NODULE_STAGE; a test checks
+# they agree). Fusion last: it depends on the others.
+NODULE_STAGE = "ctnodule"
+STAGES = ("clinical", "ct", NODULE_STAGE, "fusion")
 
+BANNER = "Research decision-support prototype, not for clinical use"
 DISCLAIMER = (
     "Research prototype. Not a medical device and not for clinical use: do not use it to "
     "screen, diagnose or treat anyone. Probabilities come from models trained on a "
@@ -27,6 +31,7 @@ class Prediction:
     base_value: float | None = None  # SHAP reference (log-odds)
     contributions: dict[str, float] | None = None  # SHAP value per input (log-odds)
     warnings: list[str] = field(default_factory=list)
+    details: dict[str, Any] = field(default_factory=dict)  # stage-specific extras
 
 
 @dataclass(frozen=True)

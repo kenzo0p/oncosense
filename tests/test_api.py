@@ -1,16 +1,27 @@
 """The REST API end to end, on trained synthetic runs of all three stages (no real data)."""
 
+import base64
 import logging
 import math
+from pathlib import Path
 
+import pandas as pd
 import pytest
 import yaml
-from conftest import make_clinical_df, request_features, train_tabular_stages
+from conftest import (
+    make_clinical_df,
+    make_schema_cohort,
+    request_features,
+    stage1_cfg,
+    train_tabular_stages,
+)
 from fastapi.testclient import TestClient
 
 from api.main import CONFIG_ENV, create_app
+from lungrisk.clinical.plco import HORIZON_YEARS, PLCOm2012
 from lungrisk.clinical.train import train_clinical
 from lungrisk.common.predictions import load_predictions
+from lungrisk.explain.wording import HIGHER, LOWER, SHAP_INTERPRETATION, forbidden_words
 from lungrisk.serving.common import DISCLAIMER
 from lungrisk.serving.ct_service import PROB_TOLERANCE
 
@@ -46,6 +57,7 @@ def test_health_lists_every_stage_with_the_disclaimer(api):
             "run": info[stage].run_dir.name,
             "reason": None,
         }
+    assert body["models"]["ctnodule"]["reason"] == "serving.ctnodule_run is null"
 
 
 def test_models_describe_inputs_runs_and_metrics(api):
@@ -76,7 +88,7 @@ def test_raw_inputs_reproduce_every_stages_saved_test_predictions(api):
         features = request_features(table.loc[pid], FEATURES)
         clinical = client.post("/predict/clinical", json={"features": features}).json()
         with open(info["scans"][pid], "rb") as f:
-            ct = client.post("/predict/ct", files={"file": ("scan.nii.gz", f)}).json()
+            ct = client.post("/predict/ct/scan", files={"files": ("scan.nii.gz", f)}).json()
         probs = {"clinical": clinical["probability"], "ct": ct["probability"]}
         fusion = client.post("/predict/fusion", json={"probabilities": probs}).json()
 
@@ -105,15 +117,63 @@ def test_explain_false_omits_contributions(api):
 GOOD = {"num_signal": 0.5, "num_noise": 0.1, "cat_a": "x"}
 
 
+def test_clinical_response_lists_the_top_factors_in_words_and_the_waterfall(api):
+    client, _ = api
+    out = client.post("/predict/clinical", json={"features": GOOD}).json()
+    factors = out["top_factors"]
+    assert [f["feature"] for f in factors] == sorted(
+        out["contributions"], key=lambda k: -abs(out["contributions"][k])
+    )
+    for f in factors:
+        assert f["shap"] == pytest.approx(out["contributions"][f["feature"]])
+        assert f["direction"] == ("higher" if f["shap"] > 0 else "lower")
+        assert f["text"].endswith(HIGHER if f["shap"] > 0 else LOWER)
+        assert not forbidden_words(f["text"])
+    assert {f["value"] for f in factors} >= {"0.5", "x"}  # the values sent
+    assert out["interpretation"] == SHAP_INTERPRETATION
+    assert base64.b64decode(out["waterfall_png"]).startswith(PNG)
+
+    one = client.post("/predict/clinical", json={"features": GOOD, "top_k": 1}).json()
+    assert [f["feature"] for f in one["top_factors"]] == [factors[0]["feature"]]
+    plain = client.post("/predict/clinical", json={"features": GOOD, "figure": False}).json()
+    assert plain["waterfall_png"] is None and plain["top_factors"] == factors
+    none = client.post("/predict/clinical", json={"features": GOOD, "explain": False}).json()
+    assert none["top_factors"] is None and none["waterfall_png"] is None
+
+
+def test_clinical_run_without_plcom2012_says_why(api):
+    client, _ = api
+    out = client.post("/predict/clinical", json={"features": GOOD}).json()
+    assert out["plcom2012"]["probability"] is None
+    assert "not compared with PLCOm2012" in out["plcom2012"]["note"]
+    assert out["plcom2012"]["horizon_years"] == HORIZON_YEARS
+    assert "doi:10.1056/NEJMoa1211776" in out["plcom2012"]["source"]
+
+
+def test_validation_errors_are_listed_in_words(api):
+    client, _ = api
+    body = {"features": {**GOOD, "cat_a": ["x"]}, "top_k": "many", "other": 1}
+    out = client.post("/predict/clinical", json=body).json()
+    assert sorted(out["errors"]) == [
+        "features.cat_a: must be a number, text or null, not list",
+        "other: Extra inputs are not permitted",
+        "top_k: Input should be a valid integer, unable to parse string as an integer",
+    ]
+    assert out["disclaimer"] == DISCLAIMER
+    assert all(set(e) == {"type", "loc", "msg"} for e in out["detail"])  # no input echoed
+
+
 @pytest.mark.parametrize(
     ("body", "match"),
     [
-        ({"features": {**GOOD, "num_signal": True}}, "valid"),
-        ({"features": {**GOOD, "cat_a": ["x"]}}, "valid"),
+        ({"features": {**GOOD, "num_signal": True}}, "must be a number, text or null, not bool"),
+        ({"features": {**GOOD, "cat_a": ["x"]}}, "must be a number, text or null, not list"),
         ({"features": GOOD, "extra": 1}, "Extra inputs"),
         ({"features": [0.5, 0.1, "x"]}, "valid dictionary"),
         ({"features": {"num_signal": 0.5}}, "Missing feature"),
         ({"features": {**GOOD, "age": 50}}, "Unknown feature"),
+        ({"features": GOOD, "top_k": 0}, "greater than or equal to 1"),
+        ({"features": GOOD, "top_k": 21}, "less than or equal to 20"),
     ],
 )
 def test_clinical_input_errors_are_422(api, body, match):
@@ -157,14 +217,15 @@ def test_fusion_input_errors_are_422(api, probabilities, match):
 )
 def test_ct_upload_errors(api, filename, data, status, match):
     client, _ = api
-    r = client.post("/predict/ct", files={"file": (filename, data)})
+    r = client.post("/predict/ct/scan", files={"files": (filename, data)})
     assert r.status_code == status and match in r.json()["detail"]
     assert r.json()["disclaimer"] == DISCLAIMER
 
 
 def test_ct_upload_needs_a_file(api):
     client, _ = api
-    assert client.post("/predict/ct").status_code == 422
+    r = client.post("/predict/ct/scan")
+    assert r.status_code == 422 and r.json()["errors"] == ["files: Field required"]
 
 
 def test_calibration_plot_is_served(api):
@@ -181,8 +242,8 @@ def test_inputs_and_file_names_are_not_logged(api, caplog):
     with caplog.at_level(logging.DEBUG):
         client.post("/predict/clinical", json={"features": {**GOOD, "num_signal": 0.123456789}})
         with open(info["scans"][pid], "rb") as f:
-            client.post("/predict/ct", files={"file": ("Jane Doe 1970.nii.gz", f)})
-        client.post("/predict/ct", files={"file": ("Jane Doe 1970.nii.gz", b"junk")})
+            client.post("/predict/ct/scan", files={"files": ("Jane Doe 1970.nii.gz", f)})
+        client.post("/predict/ct/scan", files={"files": ("Jane Doe 1970.nii.gz", b"junk")})
     assert "0.123456789" not in caplog.text and "Jane Doe" not in caplog.text
 
 
@@ -207,7 +268,10 @@ def test_unavailable_stages_answer_503_with_the_reason(tmp_path, monkeypatch):
         r = client.post("/predict/clinical", json={"features": GOOD})
         assert r.status_code == 503 and "serving.clinical_run is null" in r.json()["detail"]
         assert r.json()["disclaimer"] == DISCLAIMER
-        assert client.post("/predict/ct", files={"file": ("a.nii", b"x")}).status_code == 503
+        assert client.post("/predict/ct/scan", files={"files": ("a.nii", b"x")}).status_code == 503
+        nodules = {"nodules": '[{"x": 0, "y": 0, "z": 0}]'}
+        r = client.post("/predict/ct", files={"files": ("a.nii", b"x")}, data=nodules)
+        assert r.status_code == 503 and "ctnodule" in r.json()["detail"]
         assert client.get("/models/fusion/calibration").status_code == 503
         assert client.get("/models").json()["models"]["fusion"]["available"] is False
 
@@ -235,3 +299,95 @@ def test_missing_calibration_plot_is_404(tmp_path):
     with TestClient(create_app(serving_cfg(cfg))) as client:
         r = client.get("/models/clinical/calibration")
         assert r.status_code == 404 and r.json()["disclaimer"] == DISCLAIMER
+
+
+# --- PLCOm2012 next to the clinical model (schema fields, fake coefficients) ----------
+
+
+@pytest.fixture(scope="module")
+def plco_api(tmp_path_factory):
+    root = tmp_path_factory.mktemp("plco")
+    cohort = make_schema_cohort(500)
+    cfg = stage1_cfg(root, cohort, models={"logistic_regression": {"params": {}}})
+    cfg["data"]["clinical_path"] = str(root / "cohort.csv")
+    cohort.to_csv(root / "cohort.csv", index=False)
+    train_clinical(cfg)
+    serving = {"clinical_run": "latest", "ct_run": None, "ctnodule_run": None}
+    serving |= {"fusion_run": None, "background_size": 50}
+    with TestClient(create_app({**cfg, "serving": serving})) as client:
+        yield client, cfg, cohort
+
+
+def schema_request(person: pd.Series, client) -> dict:
+    info = client.get("/models").json()["models"]["clinical"]
+    names = [f["name"] for f in info["inputs"] + info["reference_inputs"]]
+    return request_features(person, names)
+
+
+def test_plcom2012_inputs_the_model_does_not_take_are_listed(plco_api):
+    client, _, _ = plco_api
+    info = client.get("/models").json()["models"]["clinical"]
+    extra = {f["name"] for f in info["reference_inputs"]}
+    assert extra == {"personal_cancer_history", "family_history_lung_cancer"}
+    assert info["reference_model"]["available"] is True
+    assert info["reference_model"]["horizon_years"] == HORIZON_YEARS
+
+
+def test_plcom2012_risk_is_the_reference_models(plco_api):
+    client, cfg, cohort = plco_api
+    plco = PLCOm2012.load(cfg["plcom2012"]["config"])
+    smokers = cohort[cohort["smoking_status"] != "never"].head(5)
+    expected = plco.probability(smokers)
+    for (_, person), p in zip(smokers.iterrows(), expected, strict=True):
+        out = client.post("/predict/clinical", json={"features": schema_request(person, client)})
+        assert out.status_code == 200, out.text
+        assert out.json()["plcom2012"]["probability"] == pytest.approx(p)
+        assert out.json()["plcom2012"]["note"] is None
+        assert 0 < out.json()["probability"] < 1
+
+
+def test_plcom2012_is_null_with_a_note_when_it_does_not_apply(plco_api):
+    client, _, cohort = plco_api
+    never = schema_request(cohort[cohort["smoking_status"] == "former"].iloc[0], client)
+    never |= {"smoking_status": "never", "cigarettes_per_day": None}
+    never |= {"smoking_duration": None, "years_since_quitting": None}
+    out = client.post("/predict/clinical", json={"features": never})
+    assert out.status_code == 200, out.text
+    assert out.json()["plcom2012"]["probability"] is None
+    assert "ever-smokers only" in out.json()["plcom2012"]["note"]
+
+    smoker = schema_request(cohort[cohort["smoking_status"] == "former"].iloc[0], client)
+    del smoker["family_history_lung_cancer"]  # optional for the model: not sent
+    out = client.post("/predict/clinical", json={"features": smoker})
+    assert out.status_code == 200 and out.json()["plcom2012"]["probability"] is None
+    assert "family_history_lung_cancer" in out.json()["plcom2012"]["note"]
+
+    bad = {**smoker, "personal_cancer_history": 2}  # not 0/1
+    out = client.post("/predict/clinical", json={"features": bad})
+    assert out.status_code == 422 and "PLCOm2012 inputs" in out.json()["detail"]
+
+
+def test_unset_plcom2012_coefficients_are_never_filled_in(plco_api, tmp_path):
+    client, cfg, cohort = plco_api
+    plco_file = tmp_path / "plcom2012.yaml"
+    raw = yaml.safe_load(Path(cfg["plcom2012"]["config"]).read_text(encoding="utf-8"))
+    plco_file.write_text(yaml.safe_dump({**raw, "intercept": None}))
+    run_dir = client.app.state.models.get("clinical").run.run_dir
+    saved = yaml.safe_load((run_dir / "config.yaml").read_text())
+    try:
+        (run_dir / "config.yaml").write_text(
+            yaml.safe_dump({**saved, "plcom2012": {"config": str(plco_file)}})
+        )
+        serving = {"clinical_run": "latest", "ct_run": None, "ctnodule_run": None}
+        with TestClient(create_app({**cfg, "serving": {**serving, "fusion_run": None}})) as c2:
+            info = c2.get("/models").json()["models"]["clinical"]
+            assert info["reference_model"]["available"] is False
+            assert info["reference_inputs"] == []
+            person = cohort[cohort["smoking_status"] == "current"].iloc[0]
+            names = [f["name"] for f in info["inputs"]]
+            out = c2.post("/predict/clinical", json={"features": request_features(person, names)})
+            assert out.status_code == 200
+            assert out.json()["plcom2012"]["probability"] is None
+            assert "not set yet" in out.json()["plcom2012"]["note"]
+    finally:
+        (run_dir / "config.yaml").write_text(yaml.safe_dump(saved))

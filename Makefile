@@ -8,7 +8,7 @@ CT_WORKERS ?= 1
 CT_INPUT ?= data/raw/luna16
 CT_OUTPUT ?= data/processed/ct_cache
 
-.PHONY: help install lint format test check split synthetic-clinical train-clinical preprocess-ct preprocess-ct-folder patches train-ct train-nodules train-nodules-2d train-fusion train-fusion-nodules luna25-clinical explain explain-tabular explain-ct explain-nodules api app clean
+.PHONY: help install lint format test check split synthetic-clinical train-clinical preprocess-ct preprocess-ct-folder patches train-ct train-nodules train-nodules-2d train-fusion train-fusion-nodules luna25-clinical explain explain-tabular explain-ct explain-nodules report api app docker clean
 
 help:
 	@echo "make install  - install package + dev tools into the active Python"
@@ -32,8 +32,10 @@ help:
 	@echo "make explain-ct     - Stage 4: Grad-CAM saliency maps for the CT model"
 	@echo "make explain-nodules - Stage 4: Grad-CAM for the 3D nodule model, with a sanity check"
 	@echo "make explain        - all three (separate processes: torch and xgboost never mix)"
+	@echo "make report   - regenerate the report tables and figures in reports/ from saved runs"
 	@echo "make api      - serve the trained runs in configs/serving.yaml (FastAPI, reload)"
 	@echo "make app      - run the Streamlit app (a client of make api)"
+	@echo "make docker   - build and run the API and the app (docker compose)"
 	@echo "make clean    - remove caches"
 
 install:
@@ -108,11 +110,17 @@ explain-nodules:
 
 explain: explain-tabular explain-ct explain-nodules
 
+report:
+	$(PYTHON) scripts/make_report_figures.py --config configs/report.yaml
+
 api:
 	$(PYTHON) -m uvicorn api.main:app --reload --reload-dir api --reload-dir src
 
 app:
-	$(PYTHON) -m streamlit run app/streamlit_app.py
+	$(PYTHON) -m streamlit run app/streamlit_app.py --server.maxUploadSize=1024
+
+docker:
+	docker compose up --build
 
 clean:
 	rm -rf .pytest_cache .ruff_cache

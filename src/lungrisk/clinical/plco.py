@@ -35,6 +35,14 @@ import yaml
 
 from lungrisk.clinical.features import EVER_SMOKER, FIELDS
 
+# The paper's outcome: lung cancer diagnosed within 6 years (Tammemägi et al., N Engl J
+# Med 2013; doi:10.1056/NEJMoa1211776, see the module docstring).
+HORIZON_YEARS = 6
+SOURCE = (
+    "Tammemägi MC, et al. Selection criteria for lung-cancer screening. N Engl J Med. "
+    "2013;368(8):728-736. doi:10.1056/NEJMoa1211776"
+)
+
 FORMS: dict[str, tuple[str, ...]] = {
     "centred": ("coefficient", "centre"),
     "indicator": ("coefficient",),

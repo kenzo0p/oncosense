@@ -59,6 +59,8 @@ make test    # pytest
 make check   # both
 make api     # FastAPI on http://127.0.0.1:8000/docs (see Serving)
 make app     # Streamlit app on http://localhost:8501, talks to the API
+make docker  # both in containers (docker compose up --build)
+make report  # regenerate the report tables and figures in reports/ (see Report)
 ```
 
 A training script follows this pattern:
@@ -514,9 +516,15 @@ http://127.0.0.1:8000): it loads no model itself. Another settings file:
 | `GET /health` | each stage: available, run, or the reason it is not served |
 | `GET /models` | each served run: inputs, test AUC (95% CI) and Brier, verification status |
 | `GET /models/{stage}/calibration` | the run's test-set calibration plot (PNG) |
-| `POST /predict/clinical` | `{"features": {...}, "explain": true}`: the run's raw input columns; `null` = unknown |
-| `POST /predict/ct` | multipart `file`: `.nii`, `.nii.gz`, `.nrrd`, `.mha`, or a `.zip` of one DICOM series |
-| `POST /predict/fusion` | `{"probabilities": {"clinical": p, "ct": p}}`, from the two endpoints above |
+| `POST /predict/clinical` | `{"features": {...}, "explain": true, "top_k": 5, "figure": true}` -> the model's risk, PLCOm2012's risk, the top SHAP factors in words, a waterfall PNG (base64) |
+| `POST /predict/ct` | multipart `files` (a `.mhd` with its `.raw`, a `.zip` of one DICOM series, or one `.nii` / `.nii.gz` / `.nrrd` / `.mha`) and `nodules` (JSON `[{"x": .., "y": .., "z": ..}]`, world mm) -> each nodule's malignancy score and Grad-CAM PNG, and the patient score (the highest) |
+| `POST /predict/ct/scan` | multipart `files` (as above) -> the whole-scan CT model's probability |
+| `POST /predict/fusion` | `{"probabilities": {"clinical": p, "ct": p}}` (or `ctnodule`), from the endpoints above |
+
+`features` are the run's raw input columns (`GET /models`: `inputs`), `null` = unknown,
+plus, optionally, the PLCOm2012 inputs the model does not take (`reference_inputs`).
+Invalid requests answer 422 with `errors`, one line per problem
+(`features.age: must be a number, text or null, not list`).
 
 - Inputs go through the same code as in training (pack-years, category handling,
   imputation; for CT, `preprocess_scan` with the run's saved settings). At start each
@@ -525,16 +533,51 @@ http://127.0.0.1:8000): it loads no model itself. Another settings file:
   served as `verified: false` (and the tabular models without explanations).
 - Clinical and fusion answers include SHAP values (log-odds) against a seeded sample of
   the run's training patients, as in Stage 4. An isotonic-recalibrated fusion model is
-  served without them (`/models` says so).
+  served without them (`/models` says so). The clinical answer also lists the `top_k`
+  factors ("age = 70: associated with higher predicted risk") and a waterfall figure.
+- PLCOm2012's 6-year risk comes from the coefficients the clinical run was compared with
+  (its `plcom2012.config`). It is `null` with a `note` when they are not pasted yet, for
+  never smokers, or when an input is unknown; nothing is filled in.
+- Nodules: there is no nodule detector, so the request gives the nodule centres in world
+  mm (as in the LUNA16 / LUNA25 annotations; at most `serving.ctnodule.max_nodules`).
+  Each nodule's patch is cut exactly as `make patches` did (the settings saved next to
+  the run's patches) and scored; Grad-CAM (`serving.ctnodule.target_layer`) shows three
+  orthogonal slices through the nodule. At start the model must reproduce its run's saved
+  test patch probabilities when the patch files are there.
 - Fusion is only served when the clinical and CT runs being served are the ones it was
   trained on; `/health` says which run to set otherwise.
-- The API process never imports torch: the CT model runs in a separate worker process
-  (see the OpenMP note in Setup). A scan that exceeds `serving.ct.timeout_s` has its
+- The API process never imports torch: each CT model (whole-scan, nodules) runs in its
+  own worker process (see the OpenMP note in Setup). A scan that exceeds `serving.ct.timeout_s` has its
   worker restarted. With `preprocess.lung_mask: true`, lungmask downloads its weights on
   the worker's first start.
 - Uploads are written to a temporary folder that is deleted after scoring; file names,
   values and scans are not logged or stored. Use de-identified research data only.
 - Every response carries the "not for clinical use" disclaimer.
+
+The app has two tabs, *Patient details* and *CT scan*, under the banner "Research
+decision-support prototype, not for clinical use"; each result is a card with its
+figures (waterfall, Grad-CAM per nodule) and the run's test AUC, Brier score and
+calibration plot. A combined card below the tabs uses the fusion model when it is served.
+
+### Docker
+
+`make docker` (`docker compose up --build`) runs the API (http://127.0.0.1:8000/docs) and
+the app (http://127.0.0.1:8501) from one image (`Dockerfile`, Python 3.11, CPU torch).
+`configs/`, `data/`, `models/` and `reports/` are mounted read-only, never copied into the
+image (`.dockerignore`); lungmask weights go to a cache volume. Both ports listen on this
+machine only.
+
+## Report
+
+`make report` (`scripts/make_report_figures.py --config configs/report.yaml`) regenerates
+the mid-term report's tables and figures from finished runs: `reports/tables/`
+(`model_summary.csv` / `.md` with every test AUC + 95% CI and Brier score, the runs'
+comparison tables, fusion AUC differences, all nodule runs, mean |SHAP| per feature),
+`reports/figures/` (`auc_summary.png`, and each reported run's own figures under
+`<stage>/<run>/`) and `reports/report_manifest.json` (source runs, files). It reads
+aggregates only (metrics.json, comparison tables, run figures) and evaluates nothing.
+`report.runs` picks the run of each stage (`latest`, `latest:<run_name>`, a run folder,
+`null`, or a list). Files from an earlier report that are no longer produced are removed.
 
 ## Data
 

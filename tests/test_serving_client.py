@@ -50,11 +50,14 @@ def test_errors_carry_the_status_and_a_readable_detail(client):
     with pytest.raises(ApiError) as exc:
         client.predict_clinical({**GOOD, "num_signal": True})
     assert exc.value.status == 422
-    assert str(exc.value).startswith("features.num_signal.float: Input should be a valid number")
+    assert str(exc.value) == "features.num_signal: must be a number, text or null, not bool"
     with pytest.raises(ApiError, match="Missing feature") as exc:
         client.predict_clinical({"num_signal": 1.0})
     with pytest.raises(ApiError, match=r"serving\.ct_run is null") as exc:
-        client.predict_ct("scan.nii.gz", b"x")
+        client.predict_ct_scan([("scan.nii.gz", b"x")])
+    assert exc.value.status == 503
+    with pytest.raises(ApiError, match="ctnodule model is not available") as exc:
+        client.predict_ct([("a.mhd", b"x"), ("a.raw", b"y")], [{"x": 0.0, "y": 0.0, "z": 0.0}])
     assert exc.value.status == 503
     with pytest.raises(ApiError) as exc:
         client.predict_fusion({"clinical": 0.1, "ct": 0.2})

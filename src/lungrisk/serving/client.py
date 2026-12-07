@@ -6,6 +6,8 @@ such as FastAPI's ``TestClient`` in tests. Tests in ``tests/test_serving_client.
 
 from __future__ import annotations
 
+import json
+from collections.abc import Sequence
 from typing import Any, BinaryIO
 
 import requests
@@ -23,9 +25,12 @@ class ApiError(RuntimeError):
 
 def _detail(response: Any) -> str:
     try:
-        detail = response.json().get("detail")
+        body = response.json()
     except ValueError:
         return response.text[:300] or f"HTTP {response.status_code}"
+    if body.get("errors"):  # request validation errors, already in words
+        return "; ".join(str(e) for e in body["errors"])
+    detail = body.get("detail")
     if isinstance(detail, list):  # request validation errors
         parts = []
         for err in detail:
@@ -76,13 +81,39 @@ class LungRiskClient:
                 return None
             raise
 
-    def predict_clinical(self, features: dict[str, Any], *, explain: bool = True) -> dict:
-        body = {"features": features, "explain": explain}
+    def predict_clinical(
+        self,
+        features: dict[str, Any],
+        *,
+        explain: bool = True,
+        top_k: int = 5,
+        figure: bool = True,
+    ) -> dict:
+        body = {"features": features, "explain": explain, "top_k": top_k, "figure": figure}
         return self._request("POST", "/predict/clinical", json=body).json()
 
-    def predict_ct(self, filename: str, data: bytes | BinaryIO) -> dict[str, Any]:
-        files = {"file": (filename, data, "application/octet-stream")}
-        return self._request("POST", "/predict/ct", files=files, timeout=self.ct_timeout).json()
+    @staticmethod
+    def _files(files: Sequence[tuple[str, bytes | BinaryIO]]) -> list[tuple[str, tuple]]:
+        return [("files", (name, data, "application/octet-stream")) for name, data in files]
+
+    def predict_ct(
+        self, files: Sequence[tuple[str, bytes | BinaryIO]], nodules: Sequence[dict[str, float]]
+    ) -> dict[str, Any]:
+        """Nodule scores and Grad-CAM images: ``files`` = ``[(name, data)]`` (a .mhd with its
+        .raw, a DICOM .zip or one scan file), ``nodules`` = ``[{"x", "y", "z"}]`` (world mm)."""
+        return self._request(
+            "POST",
+            "/predict/ct",
+            files=self._files(files),
+            data={"nodules": json.dumps(list(nodules))},
+            timeout=self.ct_timeout,
+        ).json()
+
+    def predict_ct_scan(self, files: Sequence[tuple[str, bytes | BinaryIO]]) -> dict[str, Any]:
+        """The whole-scan model's probability for one uploaded scan."""
+        return self._request(
+            "POST", "/predict/ct/scan", files=self._files(files), timeout=self.ct_timeout
+        ).json()
 
     def predict_fusion(self, probabilities: dict[str, float], *, explain: bool = True) -> dict:
         body = {"probabilities": probabilities, "explain": explain}

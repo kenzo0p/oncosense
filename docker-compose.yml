@@ -1,0 +1,52 @@
+# LungRisk: the API and the Streamlit app. Research prototype, not for clinical use.
+#
+#   docker compose up --build
+#   API:  http://127.0.0.1:8000/docs     App: http://127.0.0.1:8501
+#
+# Serves the runs named in configs/serving.yaml (or LUNGRISK_SERVING_CONFIG). Run files
+# record relative paths (models/..., data/...), so the project's data/, models/ and
+# reports/ are mounted read-only at the same places under /app. Both ports listen on
+# this machine only (127.0.0.1).
+services:
+  api:
+    build: .
+    image: lungrisk:latest
+    command: ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      LUNGRISK_SERVING_CONFIG: ${LUNGRISK_SERVING_CONFIG:-configs/serving.yaml}
+    volumes:
+      - ./configs:/app/configs:ro
+      - ./data:/app/data:ro
+      - ./models:/app/models:ro
+      - ./reports:/app/reports:ro
+      - model-cache:/home/lungrisk/.cache # lungmask / torch hub weights, downloaded once
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 300s # the CT workers load torch and verify their runs first
+
+  app:
+    image: lungrisk:latest
+    depends_on:
+      api:
+        condition: service_healthy
+    command:
+      - streamlit
+      - run
+      - app/streamlit_app.py
+      - --server.address=0.0.0.0
+      - --server.port=8501
+      - --server.headless=true
+      - --server.maxUploadSize=1024 # MB; as serving.ct.max_upload_mb
+      - --browser.gatherUsageStats=false
+    environment:
+      LUNGRISK_API_URL: http://api:8000
+    ports:
+      - "127.0.0.1:8501:8501"
+
+volumes:
+  model-cache:

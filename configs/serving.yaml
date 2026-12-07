@@ -10,8 +10,9 @@ serving:
   # when the clinical and CT runs served are the ones it was trained on; otherwise
   # /health says which run to set here.
   clinical_run: latest
-  ct_run: latest
-  fusion_run: latest
+  ct_run: latest # the whole-scan model (POST /predict/ct/scan)
+  ctnodule_run: latest # the 3D nodule malignancy model (POST /predict/ct), make train-nodules
+  fusion_run: latest # clinical + ct, or clinical + ctnodule (configs/fusion_nodules.yaml)
 
   # SHAP values per request (clinical, fusion), against a seeded sample of the run's
   # training patients, as in Stage 4. Needs the run's data (clinical table, the fusion
@@ -27,3 +28,12 @@ serving:
     # At start the worker must reproduce the run's saved probabilities for this many
     # test patients from the preprocessed cache (skipped, with a note, if there is none).
     verify_patients: 4
+
+  ctnodule: # the nodule model (uses the device, upload and timeout settings of ct above)
+    # Nodule centres come with the request (world mm, as in the LUNA16 / LUNA25
+    # annotations): the project has no nodule detector.
+    max_nodules: 10
+    target_layer: layer4 # Grad-CAM layer, as explain.nodule.target_layer
+    # At start the worker must reproduce the run's saved probabilities for this many test
+    # patches from the patch files (skipped, with a note, if they are not there).
+    verify_patches: 8

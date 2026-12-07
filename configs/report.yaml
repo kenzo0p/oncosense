@@ -1,0 +1,17 @@
+# Mid-term report tables and figures: make report (scripts/make_report_figures.py)
+# Reads saved runs only (metrics.json, comparison tables, figures); writes
+# reports/tables/, reports/figures/ and reports/report_manifest.json.
+extends: base.yaml
+run_name: report
+
+report:
+  # Which run of each stage to report: latest (newest prediction file of the stage),
+  # latest:<run_name> (newest run with that name), a run folder name, null (not
+  # reported), or a list of these, e.g.
+  #   fusion: [latest:fusion_baseline, latest:fusion_nodules]
+  runs:
+    clinical: latest
+    ct: latest
+    ctnodule: latest
+    fusion: latest
+  explain: true # also the newest Stage 4 runs (SHAP summary, Grad-CAM sanity check)

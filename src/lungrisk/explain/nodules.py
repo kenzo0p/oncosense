@@ -136,17 +136,11 @@ def orthogonal_slices(
     return dict(zip(VIEWS, (volume[z], volume[:, y], volume[:, :, x]), strict=True))
 
 
-def plot_patch_cam(
-    patch: np.ndarray,
-    cam: np.ndarray,
-    path: str | Path,
-    *,
-    title: str,
-    footer: str | None = None,
-) -> Path:
+def patch_cam_figure(
+    patch: np.ndarray, cam: np.ndarray, *, title: str, footer: str | None = None
+) -> Figure:
     """Three orthogonal slices through the patch centre: the patch (top) and the Grad-CAM
-    map over it (bottom). Shows a patient's scan: save only under the gitignored
-    explanations folder."""
+    map over it (bottom). Shows a patient's scan: never save it under reports/."""
     patch, cam = np.asarray(patch), np.asarray(cam)
     if patch.shape != cam.shape:
         raise ValueError("patch and map must have the same shape")
@@ -170,6 +164,20 @@ def plot_patch_cam(
     fig.suptitle(f"{title}\nbright = {HIGHER}")
     if footer:
         fig.supxlabel(footer, fontsize="small")
+    return fig
+
+
+def plot_patch_cam(
+    patch: np.ndarray,
+    cam: np.ndarray,
+    path: str | Path,
+    *,
+    title: str,
+    footer: str | None = None,
+) -> Path:
+    """:func:`patch_cam_figure` saved to ``path`` (only under the gitignored explanations
+    folder)."""
+    fig = patch_cam_figure(patch, cam, title=title, footer=footer)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=120)

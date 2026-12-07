@@ -16,7 +16,9 @@ from lungrisk.serving.ct_service import (
     CTModel,
     UploadError,
     WorkerError,
+    metaimage_header,
     save_upload,
+    save_uploads,
     upload_suffix,
 )
 
@@ -33,6 +35,10 @@ def test_upload_suffix():
         with pytest.raises(UploadError) as exc:
             upload_suffix(bad)
         assert exc.value.status == 415
+    for half in ("a.mhd", "a.raw", "A.ZRAW"):  # one half of a MetaImage pair
+        with pytest.raises(UploadError, match="go together") as exc:
+            upload_suffix(half)
+        assert exc.value.status == 422
 
 
 def test_save_upload_single_file(tmp_path):
@@ -97,6 +103,73 @@ def test_save_upload_rejects_a_broken_zip(tmp_path):
     assert exc.value.status == 422
 
 
+HEADER = (
+    "ObjectType = Image\nNDims = 3\nDimSize = 2 2 2\nElementType = MET_SHORT\n"
+    "ElementDataFile = ../../etc/Jane Doe 1970.raw\n"
+)
+
+
+def test_metaimage_header_points_at_the_stored_data_file():
+    out = metaimage_header(io.BytesIO(HEADER.encode()), "scan.raw").decode()
+    assert out.splitlines()[-1] == "ElementDataFile = scan.raw"
+    assert "Jane Doe" not in out and ".." not in out
+    assert out.splitlines()[:4] == HEADER.splitlines()[:4]
+
+
+@pytest.mark.parametrize(
+    ("header", "match"),
+    [
+        (b"ObjectType = Image\nNDims = 3\n", "no ElementDataFile"),
+        (b"NDims = 3\nElementDataFile = LOCAL\n", "upload them as .mha"),
+        (b"NDims = 3\nElementDataFile = LIST\n", "several files"),
+        (b"NDims = 3\nElementDataFile = slice%03d.raw 1 10 1\n", "several files"),
+        (b"NDims = 3\nElementDataFile =\n", "several files"),
+        ("NDims = 3\nElementDataFile = \u00e9.raw\n".encode(), "not text"),
+        (b"x" * ((1 << 16) + 1), "too large"),
+    ],
+)
+def test_metaimage_header_errors(header, match):
+    with pytest.raises(UploadError, match=match) as exc:
+        metaimage_header(io.BytesIO(header), "scan.raw")
+    assert exc.value.status == 422
+
+
+def test_save_uploads_metaimage_pair(tmp_path):
+    raw = bytes(range(16))
+    header = HEADER.encode()
+    path = save_uploads(
+        [(io.BytesIO(raw), "Jane Doe.RAW"), (io.BytesIO(header), "Jane Doe.mhd")],
+        tmp_path,
+        max_bytes=MB,
+    )
+    assert path == tmp_path / "scan.mhd"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["scan.mhd", "scan.raw"]
+    assert (tmp_path / "scan.raw").read_bytes() == raw
+    (tmp_path / "small").mkdir()
+    with pytest.raises(UploadError, match="larger than") as exc:  # header + data counted
+        save_uploads(
+            [(io.BytesIO(header), "a.mhd"), (io.BytesIO(raw), "a.zraw")],
+            tmp_path / "small",
+            max_bytes=len(metaimage_header(io.BytesIO(header), "scan.raw")) + len(raw) - 1,
+        )
+    assert exc.value.status == 413
+
+
+@pytest.mark.parametrize(
+    "names",
+    [["a.mhd", "b.mhd"], ["a.raw", "b.raw"], ["a.nii", "a.raw"], ["a.mhd", "a.raw", "a.nii"], []],
+)
+def test_save_uploads_refuses_other_file_sets(tmp_path, names):
+    with pytest.raises(UploadError, match="Upload one scan") as exc:
+        save_uploads([(io.BytesIO(b"x"), n) for n in names], tmp_path, max_bytes=MB)
+    assert exc.value.status == 422
+
+
+def test_save_uploads_single_file_is_save_upload(tmp_path):
+    path = save_uploads([(io.BytesIO(b"abc"), "x.nii.gz")], tmp_path, max_bytes=MB)
+    assert path == tmp_path / "scan.nii.gz" and path.read_bytes() == b"abc"
+
+
 # --- the worker process ---------------------------------------------------------------
 
 
@@ -121,7 +194,7 @@ def test_worker_reproduces_the_runs_test_predictions_from_raw_scans(served_ct):
     test = run.predictions.query("split == 'test'").head(4)
     for pid, saved in zip(test["patient_id"], test["prob"], strict=True):
         with open(info["scans"][pid], "rb") as f:
-            pred = model.predict_upload(f, "scan.nii.gz")
+            pred = model.predict_upload([(f, "scan.nii.gz")])
         assert pred.probability == pytest.approx(saved, abs=PROB_TOLERANCE)
 
 
@@ -132,23 +205,34 @@ def test_dicom_zip_upload_scores_like_the_same_scan_as_nifti(served_ct, tmp_path
     files = write_dicom_series(image, tmp_path / "series")
     archive = make_zip([(f"patient/series/{p.stem}", p.read_bytes()) for p in reversed(files)])
     with open(info["scans"][pid], "rb") as f:
-        nifti = model.predict_upload(f, "scan.nii.gz").probability
-    assert model.predict_upload(archive, "scan.zip").probability == pytest.approx(
+        nifti = model.predict_upload([(f, "scan.nii.gz")]).probability
+    assert model.predict_upload([(archive, "scan.zip")]).probability == pytest.approx(
         nifti, abs=PROB_TOLERANCE
     )
+
+
+def test_mhd_raw_upload_scores_like_the_same_scan_as_nifti(served_ct, tmp_path):
+    model, run, info = served_ct
+    pid = run.predictions.query("split == 'test'")["patient_id"].iloc[0]
+    sitk.WriteImage(sitk.ReadImage(str(info["scans"][pid])), str(tmp_path / "x.mhd"))
+    with open(info["scans"][pid], "rb") as f:
+        nifti = model.predict_upload([(f, "scan.nii.gz")]).probability
+    with open(tmp_path / "x.mhd", "rb") as h, open(tmp_path / "x.raw", "rb") as d:
+        mhd = model.predict_upload([(h, "renamed.mhd"), (d, "other.raw")]).probability
+    assert mhd == pytest.approx(nifti, abs=PROB_TOLERANCE)
 
 
 def test_unreadable_or_wrong_uploads_are_scan_errors(served_ct, tmp_path):
     model, _, _ = served_ct
     with pytest.raises(WorkerError, match="Could not read") as exc:
-        model.predict_upload(io.BytesIO(b"junk"), "x.nii.gz")
+        model.predict_upload([(io.BytesIO(b"junk"), "x.nii.gz")])
     assert exc.value.kind == "scan"
     flat = write_scan(tmp_path / "flat.nrrd", np.zeros((16, 16), dtype=np.int16), (1.0, 1.0))
     with pytest.raises(WorkerError, match="3D") as exc, open(flat, "rb") as f:
-        model.predict_upload(f, "flat.nrrd")
+        model.predict_upload([(f, "flat.nrrd")])
     assert exc.value.kind == "scan"
     with pytest.raises(UploadError):
-        model.predict_upload(io.BytesIO(b"x"), "x.png")
+        model.predict_upload([(io.BytesIO(b"x"), "x.png")])
     assert model.worker.alive  # a bad upload does not take the worker down
 
 
@@ -188,7 +272,7 @@ def test_without_the_cache_the_model_is_served_unverified(served_ct, tmp_path):
         assert not model.verified and "cache" in model.note
         pid = run.predictions.query("split == 'test'")["patient_id"].iloc[0]
         with open(info["scans"][pid], "rb") as f:
-            assert 0 <= model.predict_upload(f, "a.nii.gz").probability <= 1
+            assert 0 <= model.predict_upload([(f, "a.nii.gz")]).probability <= 1
         assert model.info()["verified"] is False
     finally:
         model.close()

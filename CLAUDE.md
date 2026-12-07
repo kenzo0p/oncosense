@@ -8,7 +8,9 @@ Stage 3 `fusion/` (clinical + CT) → Stage 4 `explain/` (SHAP, saliency). Share
 `common/`. Public datasets (LUNA16, LUNA25, NLST; paths in `datasets:` of
 `configs/base.yaml`): tables in `common/datasets.py`, scans in `ct/io.py`, audit in
 `notebooks/01_data_audit.ipynb`. Serving: `serving/` (served runs), `api/` (FastAPI), `app/` (Streamlit, an API
-client only). Settings: `configs/*.yaml` (`configs/serving.yaml` for the API).
+client only), `Dockerfile` + `docker-compose.yml`. Report: `report.py` (aggregates of saved
+runs into `reports/`, `scripts/make_report_figures.py`). Settings: `configs/*.yaml`
+(`configs/serving.yaml` for the API, `configs/report.yaml` for the report).
 
 ## Rules (non-negotiable)
 
@@ -68,8 +70,10 @@ make train-fusion-nodules  # Stage 3 on LUNA25 clinical risk + nodule score, rec
                      # (needs fusion.horizon_years; writes reports/stage3_nodules_metrics.csv)
 make explain         # Stage 4: SHAP (clinical, fusion) + Grad-CAM (CT, nodules), 3 processes
 make explain-nodules # Grad-CAM for the 3D nodule model + randomised-weights check
+make report    # scripts/make_report_figures.py: tables + figures in reports/ from saved runs
 make api       # uvicorn api.main:app --reload (serves configs/serving.yaml runs)
 make app       # streamlit run app/streamlit_app.py (client of the API)
+make docker    # docker compose up --build (API + app; data/models/reports mounted read-only)
 ```
 
 The Makefile uses `.venv/bin/python` when it exists. Python 3.11 only.
@@ -93,8 +97,9 @@ The Makefile uses `.venv/bin/python` when it exists. Python 3.11 only.
   Grad-CAM in `explain/saliency.py` and `explain/nodules.py`) must not import xgboost or
   shap; hand results between them through files (e.g. `data/processed/predictions/`).
   The API process is tabular:
-  the CT model is served from a spawned worker (`serving/ct_service.py` starts
-  `serving/ct_worker.py`); never import `ct_worker` or `lungrisk.ct.data` in the API.
+  each CT model (whole-scan, nodules) is served from a spawned worker
+  (`serving/ct_service.py` starts `serving/ct_worker.py`); never import `ct_worker`,
+  `lungrisk.ct.*` or `lungrisk.explain.nodules` / `saliency` in the API.
   `tests/test_openmp_processes.py` enforces this.
 - Research prototype: UI and API text must say it is not for clinical use
   (`lungrisk.serving.common.DISCLAIMER`, in every API response). Never log request

@@ -194,3 +194,13 @@ def test_plot_waterfall_writes_a_png(tmp_path):
         values, -0.5, tmp_path / "w" / "p.png", title="t", max_display=3, note="a note"
     )
     assert path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_plot_waterfall_writes_a_png_to_a_file_object(tmp_path):
+    import io
+
+    buf = io.BytesIO()
+    values = pd.Series({"age": 0.4, "bmi": -0.2})
+    out = plot_waterfall(values, -1.0, buf, title="t", feature_values=pd.Series({"age": 70}))
+    assert out is buf and buf.getvalue().startswith(b"\x89PNG\r\n\x1a\n")
+    assert list(tmp_path.iterdir()) == []  # nothing written to disk

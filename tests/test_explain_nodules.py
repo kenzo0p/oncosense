@@ -21,6 +21,7 @@ from lungrisk.explain.nodules import (
     main,
     nodule_settings,
     orthogonal_slices,
+    patch_cam_figure,
     plot_patch_cam,
     plot_sanity_histogram,
     sanity_summary,
@@ -343,3 +344,14 @@ def test_outputs_say_associated_with_higher_predicted_risk(nodule_run, explained
     text += out
     assert HIGHER in text
     assert forbidden_words(text) == []
+
+
+def test_patch_cam_figure_is_not_saved_anywhere(tmp_path):
+    rng = np.random.default_rng(0)
+    patch, cam = rng.random((8, 8, 8)), rng.random((8, 8, 8))
+    fig = patch_cam_figure(patch, cam, title="nodule", footer="footer")
+    assert len(fig.axes) == 7  # 2 x 3 slices and the colour bar
+    assert HIGHER in fig._suptitle.get_text()
+    with pytest.raises(ValueError, match="same shape"):
+        patch_cam_figure(patch, cam[:4], title="x")
+    assert list(tmp_path.iterdir()) == []

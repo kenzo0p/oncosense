@@ -18,7 +18,7 @@ from typing import Any
 from lungrisk.common.config import ConfigError
 from lungrisk.common.log import get_logger
 from lungrisk.explain.runs import LATEST, StageRun, resolve_stage_run
-from lungrisk.serving.common import STAGES
+from lungrisk.serving.common import NODULE_STAGE, STAGES
 
 logger = get_logger(__name__)
 
@@ -82,17 +82,25 @@ def _load(stage: str, run: StageRun, cfg: dict[str, Any], served: dict[str, Stag
                     f"but {status.run!r} is served; set serving.{input_stage}_run: {wanted}"
                 )
         return FusionModel(run, explain=explain, background_size=background_size, seed=seed)
-    if stage == "ct":
-        from lungrisk.serving.ct_service import CTModel
+    if stage in ("ct", NODULE_STAGE):
+        from lungrisk.serving.ct_service import CTModel, NoduleModel
 
-        ccfg = scfg.get("ct") or {}
-        return CTModel(
+        ccfg = scfg.get("ct") or {}  # worker, upload and timeout settings of both CT models
+        worker = {
+            "device": str(ccfg.get("device", "auto")),
+            "max_upload_bytes": int(float(ccfg.get("max_upload_mb", 1024)) * 2**20),
+            "timeout_s": float(ccfg.get("timeout_s", 600)),
+            "start_timeout_s": float(ccfg.get("start_timeout_s", 300)),
+        }
+        if stage == "ct":
+            return CTModel(run, **worker, verify_patients=int(ccfg.get("verify_patients", 4)))
+        ncfg = scfg.get(NODULE_STAGE) or {}
+        return NoduleModel(
             run,
-            device=str(ccfg.get("device", "auto")),
-            max_upload_bytes=int(float(ccfg.get("max_upload_mb", 1024)) * 2**20),
-            timeout_s=float(ccfg.get("timeout_s", 600)),
-            start_timeout_s=float(ccfg.get("start_timeout_s", 300)),
-            verify_patients=int(ccfg.get("verify_patients", 4)),
+            **worker,
+            verify_patches=int(ncfg.get("verify_patches", 8)),
+            max_nodules=int(ncfg.get("max_nodules", 10)),
+            target_layer=str(ncfg.get("target_layer", "layer4")),
         )
     raise ValueError(f"Unknown stage {stage!r}")
 

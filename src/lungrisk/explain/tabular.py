@@ -52,7 +52,7 @@ import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import joblib
 import numpy as np
@@ -475,14 +475,15 @@ def waterfall_steps(
 def plot_waterfall(
     values: pd.Series,
     base_value: float,
-    path: str | Path,
+    path: str | Path | BinaryIO,
     *,
     title: str,
     feature_values: pd.Series | None = None,
     max_display: int = 10,
     note: str | None = None,
-) -> Path:
-    """One patient's SHAP waterfall (per-patient: never save to reports/).
+) -> Path | BinaryIO:
+    """One patient's SHAP waterfall (per-patient: never save to reports/). ``path`` may be
+    a binary file object (PNG written to it; the API returns it without saving).
 
     Red bars are features whose value is associated with higher predicted risk for this
     patient, blue ones with lower; they add up from the reference average (bottom) to the
@@ -528,6 +529,9 @@ def plot_waterfall(
     ax.set_title(title)
     if note:
         fig.supxlabel(note, fontsize="small")
+    if hasattr(path, "write"):
+        fig.savefig(path, dpi=150, format="png")
+        return path
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=150)

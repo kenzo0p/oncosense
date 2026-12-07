@@ -1,15 +1,17 @@
-"""Serve the Stage 2 CT model from the API process without loading torch there.
+"""Serve the Stage 2 CT models from the API process without loading torch there.
 
-The model runs in one worker process started with ``spawn`` (a fresh interpreter, so
-nothing the API process has loaded, such as xgboost, is inherited): see
+Each model (the whole-scan model, :class:`CTModel`; the nodule model, :class:`NoduleModel`)
+runs in its own worker process started with ``spawn`` (a fresh interpreter, so nothing
+the API process has loaded, such as xgboost, is inherited): see
 :mod:`lungrisk.serving.ct_worker` and the OpenMP rule in CLAUDE.md. Requests are passed
 to it one at a time. A scan that takes longer than the timeout gets its worker killed;
 the next request starts a new one.
 
-Uploads: one scan file (``.nii``, ``.nii.gz``, ``.nrrd``, ``.mha``) or a ``.zip`` holding
-one DICOM series. Each upload goes to a new temporary folder that is deleted after the
-prediction; the uploaded file name is only used for its extension, never stored or
-logged. Tests in ``tests/test_serving_ct.py``.
+Uploads (:func:`save_uploads`): one scan file (``.nii``, ``.nii.gz``, ``.nrrd``, ``.mha``),
+a ``.mhd`` header with its ``.raw`` data file, or a ``.zip`` holding one DICOM series.
+Each upload goes to a new temporary folder that is deleted after the prediction;
+uploaded file names are only used for their extension, never stored or logged. Tests in
+``tests/test_serving_ct.py`` and ``tests/test_serving_nodules.py``.
 """
 
 from __future__ import annotations
@@ -18,20 +20,38 @@ import multiprocessing as mp
 import tempfile
 import threading
 import zipfile
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, BinaryIO
 
 import numpy as np
+import pandas as pd
+import yaml
 
 from lungrisk.common.log import get_logger
 from lungrisk.common.predictions import PROB_COL, SPLIT_COL, TEST
 from lungrisk.explain.runs import StageRun
-from lungrisk.serving.common import Prediction, run_metrics
+from lungrisk.serving.common import NODULE_STAGE, Prediction, run_metrics
 
 logger = get_logger(__name__)
 
 UPLOAD_SUFFIXES = (".nii.gz", ".nii", ".nrrd", ".mha", ".zip")  # .zip: one DICOM series
+MHD_SUFFIX = ".mhd"  # MetaImage header, uploaded with its data file
+MHD_DATA_SUFFIXES = (".raw", ".zraw")
+MHD_HEADER_MAX = 1 << 16  # bytes; a MetaImage header is a few lines of text
+ONE_SCAN = (
+    "Upload one scan: a single file (.nii, .nii.gz, .nrrd, .mha), a .mhd header together "
+    "with its .raw data file, or a .zip of one DICOM series"
+)
+# As in Stage 2: a nodule run's patient score is its highest nodule probability
+# (lungrisk.ct.train.patient_scores).
+PATIENT_SCORE = "highest nodule probability"
+NODULE_TASK = "nodule_malignancy"  # lungrisk.ct.train.NODULE_TASK (not imported: torch)
+PATCH_SETTINGS_FILE = "settings.yaml"  # lungrisk.ct.dataset.SETTINGS_FILE
+PATCHES_SUBDIR = "patches"  # lungrisk.ct.dataset.PATCHES_SUBDIR
 CT_METRICS = ("test", "val", "cv_oof")
+# A nodule run is evaluated per patient (highest nodule) and per nodule (Stage 2).
+NODULE_METRICS = ("test_patient", "test_nodule")
 # As in Stage 4 Grad-CAM: the reloaded model must reproduce the run's saved test
 # probabilities; float32 3D convolutions differ slightly between devices / thread counts.
 PROB_TOLERANCE = 1e-4
@@ -58,12 +78,17 @@ class WorkerError(RuntimeError):
 
 
 def upload_suffix(filename: str | None) -> str:
-    """The accepted file type of an upload, from its name; raises :class:`UploadError`."""
+    """The accepted file type of a one-file upload, from its name; raises :class:`UploadError`."""
     name = (filename or "").lower()
     for suffix in UPLOAD_SUFFIXES:
         if name.endswith(suffix):
             return suffix
-    raise UploadError(f"Unsupported file type; upload one of {', '.join(UPLOAD_SUFFIXES)}", 415)
+    if name.endswith((MHD_SUFFIX, *MHD_DATA_SUFFIXES)):
+        raise UploadError(f"{ONE_SCAN}: a .mhd and its .raw go together", 422)
+    raise UploadError(
+        f"Unsupported file type; upload one of {', '.join(UPLOAD_SUFFIXES)}, or .mhd + .raw",
+        415,
+    )
 
 
 def _copy_limited(src: BinaryIO, dst: BinaryIO, limit: int, done: int = 0) -> int:
@@ -129,6 +154,67 @@ def save_upload(
     if n_files == 0:
         raise UploadError("The .zip holds no files", 422)
     return series
+
+
+def metaimage_header(fileobj: BinaryIO, data_name: str) -> bytes:
+    """A ``.mhd`` header with its ``ElementDataFile`` pointed at ``data_name``.
+
+    The data file named in an upload is never used (nor any path): the header is rewritten
+    to the file the server stores. Data inside the header (``LOCAL``; upload such a scan
+    as .mha) and multi-file data (``LIST``, file patterns) are refused.
+    """
+    raw = fileobj.read(MHD_HEADER_MAX + 1)
+    if len(raw) > MHD_HEADER_MAX:
+        raise UploadError("The .mhd file is not a MetaImage header (too large)", 422)
+    try:
+        lines = raw.decode("ascii").splitlines()
+    except UnicodeDecodeError as exc:
+        raise UploadError("The .mhd file is not a MetaImage header (not text)", 422) from exc
+    keys = [line.split("=", 1)[0].strip() for line in lines]
+    if "ElementDataFile" not in keys:
+        raise UploadError("The .mhd header has no ElementDataFile line", 422)
+    i = keys.index("ElementDataFile")
+    value = lines[i].split("=", 1)[1].strip() if "=" in lines[i] else ""
+    if value.upper() == "LOCAL":
+        raise UploadError("Scans with the data inside the .mhd: upload them as .mha", 422)
+    if not value or value.upper() == "LIST" or "%" in value:  # a list or a file pattern
+        raise UploadError("MetaImage data split over several files is not supported", 422)
+    lines[i] = f"ElementDataFile = {data_name}"
+    return ("\n".join(lines[: i + 1]) + "\n").encode("ascii")
+
+
+def save_uploads(
+    uploads: Sequence[tuple[BinaryIO, str | None]],
+    dest_dir: str | Path,
+    *,
+    max_bytes: int,
+    max_files: int = 5000,
+) -> Path:
+    """Write an uploaded scan (``[(file object, file name)]``) into the empty folder
+    ``dest_dir``; return the path to read.
+
+    One file: as :func:`save_upload`. Two files: a ``.mhd`` header and its ``.raw`` /
+    ``.zraw`` data, stored as ``scan.mhd`` + ``scan.raw`` (:func:`metaimage_header`); at
+    most ``max_bytes`` together.
+    """
+    if len(uploads) == 1:
+        fileobj, filename = uploads[0]
+        return save_upload(fileobj, filename, dest_dir, max_bytes=max_bytes, max_files=max_files)
+    if len(uploads) != 2:
+        raise UploadError(ONE_SCAN, 422)
+    names = [(name or "").lower() for _, name in uploads]
+    headers = [i for i, n in enumerate(names) if n.endswith(MHD_SUFFIX)]
+    data = [i for i, n in enumerate(names) if n.endswith(MHD_DATA_SUFFIXES)]
+    if len(headers) != 1 or len(data) != 1:
+        raise UploadError(f"{ONE_SCAN} (two files must be a .mhd and its .raw)", 422)
+    dest_dir = Path(dest_dir)
+    header = metaimage_header(uploads[headers[0]][0], "scan.raw")
+    if len(header) > max_bytes:
+        raise UploadError(f"Upload is larger than the limit of {max_bytes / 2**20:.0f} MB", 413)
+    (dest_dir / "scan.mhd").write_bytes(header)
+    with (dest_dir / "scan.raw").open("wb") as out:
+        _copy_limited(uploads[data[0]][0], out, max_bytes, len(header))
+    return dest_dir / "scan.mhd"
 
 
 # --- worker process ------------------------------------------------------------------
@@ -302,11 +388,12 @@ class CTModel:
             )
         self.verified = True
 
-    def predict_upload(self, fileobj: BinaryIO, filename: str | None) -> Prediction:
-        """Score one uploaded scan (see :func:`save_upload` for accepted uploads)."""
-        upload_suffix(filename)  # refuse a wrong type before copying anything
+    def predict_upload(self, uploads: Sequence[tuple[BinaryIO, str | None]]) -> Prediction:
+        """Score one uploaded scan (see :func:`save_uploads` for accepted uploads)."""
+        if len(uploads) == 1:
+            upload_suffix(uploads[0][1])  # refuse a wrong type before copying anything
         with tempfile.TemporaryDirectory(prefix="lungrisk-ct-") as tmp:
-            path = save_upload(fileobj, filename, tmp, max_bytes=self.max_upload_bytes)
+            path = save_uploads(uploads, tmp, max_bytes=self.max_upload_bytes)
             result = self.worker.call("predict_scan", str(path), timeout=self.timeout_s)
         return Prediction(probability=float(result["probability"]))
 
@@ -320,11 +407,7 @@ class CTModel:
             "verified": self.verified,
             "explanations": False,
             "note": self.note,
-            "upload": {
-                "formats": list(UPLOAD_SUFFIXES),
-                "max_upload_mb": round(self.max_upload_bytes / 2**20, 2),
-                "zip": "one DICOM series",
-            },
+            "upload": upload_info(self.max_upload_bytes),
             "preprocess": {
                 "lung_mask": p.get("lung_mask", True),
                 "lung_mask_method": p.get("lung_mask_method", "lungmask"),
@@ -334,6 +417,166 @@ class CTModel:
                 "output_shape": p.get("output_shape"),
             },
             "metrics": run_metrics(self.run, CT_METRICS),
+        }
+
+    def close(self) -> None:
+        self.worker.close()
+
+
+def upload_info(max_upload_bytes: int) -> dict[str, Any]:
+    return {
+        "formats": [*UPLOAD_SUFFIXES, f"{MHD_SUFFIX} + {MHD_DATA_SUFFIXES[0]}"],
+        "max_upload_mb": round(max_upload_bytes / 2**20, 2),
+        "zip": "one DICOM series",
+    }
+
+
+class NoduleModel:
+    """A Stage 2 nodule malignancy run (3D), served from a :class:`CTWorker`.
+
+    A request gives a scan and nodule centres in world coordinates (mm, x y z, as in the
+    LUNA16 / LUNA25 annotations): there is no nodule detector in this project. Each nodule
+    is scored as a patch cut exactly as for training; the patient score is the highest
+    nodule probability, as in the run's evaluation.
+    """
+
+    stage = NODULE_STAGE
+    calibration_figure = "calibration_test_patient.png"  # per patient, as Stage 2 reports
+
+    def __init__(
+        self,
+        run: StageRun,
+        *,
+        device: str = "auto",
+        max_upload_bytes: int,
+        timeout_s: float = 600,
+        start_timeout_s: float = 300,
+        verify_patches: int = 8,
+        max_nodules: int = 10,
+        target_layer: str = "layer4",
+    ) -> None:
+        self.run = run
+        cfg, artifacts = run.config, run.artifacts
+        if artifacts.get("task") != NODULE_TASK:
+            raise ValueError(f"Run {run.name!r} is not a nodule malignancy run")
+        if int(artifacts.get("dims") or 3) != 3:
+            raise ValueError(f"Run {run.name!r} is the 2D baseline; serve the 3D nodule model")
+        self.max_upload_bytes = int(max_upload_bytes)
+        self.timeout_s = float(timeout_s)
+        self.max_nodules = int(max_nodules)
+        if self.max_upload_bytes < 1 or self.timeout_s <= 0 or self.max_nodules < 1:
+            raise ValueError("serving max_upload_mb, timeout_s and max_nodules must be positive")
+        self.patches_dir = Path(cfg["data"]["patches_dir"])
+        settings_file = self.patches_dir / PATCH_SETTINGS_FILE
+        if not settings_file.is_file():
+            raise FileNotFoundError(
+                f"Patch settings {settings_file} not found: the API cuts patches exactly as "
+                "`make patches` did for this run, so it needs them"
+            )
+        self.patch_settings = yaml.safe_load(settings_file.read_text(encoding="utf-8"))
+        self.target_layer = str(target_layer)
+        self.architecture = (cfg.get("model") or {}).get("architecture")
+        self.worker = CTWorker(
+            {
+                "kind": "nodule",
+                "model_cfg": cfg["model"],
+                "augment_cfg": cfg["augment"],
+                "patch_settings": self.patch_settings,
+                "weights_path": str(run.model_path),
+                "device": device,
+                "seed": int(cfg["seed"]),
+                "target_layer": self.target_layer,
+            },
+            start_timeout=start_timeout_s,
+        )
+        self.verified, self.note = False, None
+        try:
+            self._verify(int(verify_patches))
+        except BaseException:
+            self.worker.close()
+            raise
+
+    def _verify(self, n: int) -> None:
+        """Reproduce the run's saved probabilities for its first ``n`` test patches."""
+        if n < 1:
+            self.note = "verification switched off (serving.ctnodule.verify_patches < 1)"
+            return
+        path = Path(self.run.artifacts.get("patch_predictions_path") or "")
+        if not path.is_file():
+            self.note = "the run's patch predictions are not available"
+            return
+        patches = pd.read_csv(path, dtype={"patch_id": str})
+        test = patches[patches[SPLIT_COL] == TEST].sort_values("patch_id").head(n)
+        files = [self.patches_dir / PATCHES_SUBDIR / f"{p}.npy" for p in test["patch_id"]]
+        if test.empty or not all(f.is_file() for f in files):
+            self.note = "the run's test patch files are not available"
+            logger.warning("Nodule run %s served without verification", self.run.name)
+            return
+        result = self.worker.call(
+            "verify_patches",
+            [str(f) for f in files],
+            test[PROB_COL].astype(float).tolist(),
+            bool(self.run.artifacts.get("amp")),
+            timeout=self.timeout_s,
+        )
+        if result["max_difference"] > result["tolerance"]:
+            raise ValueError(
+                f"The nodule model of run {self.run.name!r} does not reproduce its saved test "
+                f"patch predictions (max difference {result['max_difference']:.2g}): the "
+                "patches or model changed since"
+            )
+        self.verified = True
+
+    def predict_upload(
+        self,
+        uploads: Sequence[tuple[BinaryIO, str | None]],
+        centres: Sequence[Sequence[float]],
+    ) -> Prediction:
+        """Score the nodules at ``centres`` (world mm) of one uploaded scan.
+
+        ``details["nodules"]``: per nodule its centre, probability and Grad-CAM PNG.
+        """
+        if not 1 <= len(centres) <= self.max_nodules:
+            raise UploadError(f"Give 1 to {self.max_nodules} nodule centres", 422)
+        if len(uploads) == 1:
+            upload_suffix(uploads[0][1])  # refuse a wrong type before copying anything
+        points = [[float(v) for v in c] for c in centres]
+        with tempfile.TemporaryDirectory(prefix="lungrisk-ct-") as tmp:
+            path = save_uploads(uploads, tmp, max_bytes=self.max_upload_bytes)
+            result = self.worker.call("predict_nodules", str(path), points, timeout=self.timeout_s)
+        nodules = [
+            {"index": i + 1, "centre_mm": c, "probability": n["probability"], "png": n["png"]}
+            for i, (c, n) in enumerate(zip(points, result["nodules"], strict=True))
+        ]
+        out = Prediction(probability=max(n["probability"] for n in nodules))
+        out.details.update(nodules=nodules, patient_score=PATIENT_SCORE)
+        return out
+
+    def info(self) -> dict[str, Any]:
+        return {
+            "stage": self.stage,
+            "run": self.run.name,
+            "architecture": self.architecture,
+            "device": self.worker.info.get("device"),
+            "verified": self.verified,
+            "explanations": True,
+            "note": self.note,
+            "upload": upload_info(self.max_upload_bytes),
+            "nodules": {
+                "max_nodules": self.max_nodules,
+                "coordinates": "world mm (x, y, z), as in the LUNA16 / LUNA25 annotations",
+                "patient_score": PATIENT_SCORE,
+            },
+            "patches": {
+                "size_voxels": self.patch_settings.get("size"),
+                "spacing_mm": self.patch_settings.get("spacing_mm"),
+                "hu_window": self.patch_settings.get("hu_window"),
+            },
+            "grad_cam": {
+                "target_layer": self.target_layer,
+                "feature_map_grid": self.worker.info.get("feature_map_grid"),
+            },
+            "metrics": run_metrics(self.run, NODULE_METRICS),
         }
 
     def close(self) -> None:

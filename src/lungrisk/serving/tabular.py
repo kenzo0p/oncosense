@@ -8,14 +8,22 @@ training), the fusion model one probability per input stage.
 When the run's data is available locally (the clinical table; the fusion inputs'
 prediction files) the model is *verified*: it must reproduce the run's saved test
 predictions, else loading fails. Explanations are then on: SHAP values (log-odds) per
-request against a seeded sample of the run's training patients, as in Stage 4. Without
-the data the model still predicts, reported as not verified and without explanations.
+request against a seeded sample of the run's training patients, as in Stage 4, the top
+factors in words (``lungrisk.explain.wording``) and a waterfall figure. Without the data
+the model still predicts, reported as not verified and without explanations.
+
+Next to the clinical model's risk the API gives PLCOm2012's, from the coefficients the
+run was compared with (its ``plcom2012.config``). They are never filled in here: while
+they are not set (or the patient is a never smoker, or an input is unknown) the
+PLCOm2012 risk is null with a note saying why.
 
 Tests in ``tests/test_serving_tabular.py``.
 """
 
 from __future__ import annotations
 
+import base64
+import io
 import math
 from collections.abc import Mapping
 from pathlib import Path
@@ -30,8 +38,15 @@ from lungrisk.clinical.data import (
     prepare_clinical_frame,
     read_source_table,
 )
-from lungrisk.clinical.features import MISSING_CATEGORY, feature_groups, validate_schema
+from lungrisk.clinical.features import (
+    FIELDS,
+    MISSING_CATEGORY,
+    SchemaError,
+    feature_groups,
+    validate_schema,
+)
 from lungrisk.clinical.model import PlattCalibrated
+from lungrisk.clinical.plco import HORIZON_YEARS, SOURCE, PLCOm2012, PLCOm2012NotSet
 from lungrisk.common.log import get_logger
 from lungrisk.common.predictions import (
     OOF,
@@ -42,7 +57,14 @@ from lungrisk.common.predictions import (
     run_name_from_prediction_path,
 )
 from lungrisk.explain.runs import StageRun
-from lungrisk.explain.tabular import check_reproduces, explain_pipeline, sample_background
+from lungrisk.explain.tabular import (
+    check_reproduces,
+    explain_pipeline,
+    format_feature_value,
+    plot_waterfall,
+    sample_background,
+)
+from lungrisk.explain.wording import HIGHER, LOWER, SHAP_INTERPRETATION, check_wording
 from lungrisk.fusion.calibration import base_estimator, calibration_method
 from lungrisk.fusion.stacking import combine_predictions, prob_column
 from lungrisk.serving.common import InputField, Prediction, run_metrics
@@ -54,11 +76,79 @@ logger = get_logger(__name__)
 _REQUEST_ID, _REQUEST_LABEL = "__request_id__", "__request_label__"
 # Summary metrics of a run shown next to each prediction (keys of its metrics.json).
 CLINICAL_METRICS = ("test", "cv_oof")
+TOP_FACTORS = 5  # default number of factors listed per prediction
+MAX_TOP_FACTORS = 20
+REFERENCE_MODEL = "PLCOm2012"
 FUSION_METRICS = ("test", "cv_oof", "test_clinical_only", "test_ct_only")
 
 
 def _is_number(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def load_reference_model(stage_cfg: Mapping[str, Any]) -> tuple[PLCOm2012 | None, str | None]:
+    """PLCOm2012 as the Stage 1 run was compared with it (``plcom2012.config`` of the run's
+    config): ``(model, None)``, or ``(None, why not)``. Never fills in a coefficient."""
+    path = (stage_cfg.get("plcom2012") or {}).get("config")
+    if not path:
+        return None, (
+            f"The served clinical run was not compared with {REFERENCE_MODEL} "
+            "(plcom2012 is not set in its config)."
+        )
+    try:
+        return PLCOm2012.load(path), None
+    except PLCOm2012NotSet:
+        return None, (
+            f"{REFERENCE_MODEL} coefficients are not set yet in {path}: paste them from {SOURCE}."
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        return None, f"{REFERENCE_MODEL} is not available: {exc}"
+
+
+def top_factors(
+    contributions: Mapping[str, float], feature_values: Mapping[str, Any], k: int = TOP_FACTORS
+) -> list[dict[str, Any]]:
+    """The ``k`` inputs with the largest SHAP values (by size), in words.
+
+    ``direction`` is ``higher`` / ``lower`` (predicted risk) or ``none`` (SHAP value 0).
+    """
+    if not 1 <= k <= MAX_TOP_FACTORS:
+        raise ValueError(f"top_k must be between 1 and {MAX_TOP_FACTORS}")
+    ranked = sorted(contributions.items(), key=lambda kv: (-abs(kv[1]), kv[0]))[:k]
+    out = []
+    for name, value in ranked:
+        shown = format_feature_value(feature_values.get(name))
+        direction = "higher" if value > 0 else "lower" if value < 0 else "none"
+        wording = {"higher": HIGHER, "lower": LOWER}.get(direction, "did not move this estimate")
+        out.append(
+            {
+                "feature": name,
+                "value": shown,
+                "shap": float(value),
+                "direction": direction,
+                "text": check_wording(f"{name} = {shown}: {wording}"),
+            }
+        )
+    return out
+
+
+def waterfall_png(
+    contributions: Mapping[str, float],
+    base_value: float,
+    feature_values: Mapping[str, Any],
+    *,
+    title: str,
+) -> str:
+    """The waterfall figure of one prediction, as base64 PNG (never written to disk)."""
+    buf = io.BytesIO()
+    plot_waterfall(
+        pd.Series(contributions, dtype=float),
+        base_value,
+        buf,
+        title=title,
+        feature_values=pd.Series(dict(feature_values), dtype=object),
+    )
+    return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
 class ClinicalModel:
@@ -83,6 +173,8 @@ class ClinicalModel:
         self.pipe = joblib.load(run.model_path)
         self.groups = feature_groups(self.pipe.named_steps["preprocess"])
         self.inputs = self._input_fields()
+        self.reference, self.reference_note = load_reference_model(run.config)
+        self.reference_inputs = self._reference_fields()
         self.background: pd.DataFrame | None = None
         self.verified, self.note = False, "clinical table not available"
         if table is not None:
@@ -111,6 +203,22 @@ class ClinicalModel:
             for col, cats in zip(self.categorical, encoder.categories_, strict=True):
                 seen = tuple(str(c) for c in cats if c != MISSING_CATEGORY)
                 fields.append(InputField(col, "categorical", seen))
+        return fields
+
+    def _reference_fields(self) -> list[InputField]:
+        """Inputs PLCOm2012 needs that the model does not take (optional in requests)."""
+        if self.reference is None:
+            return []
+        own = {f.name for f in self.inputs}
+        fields = []
+        for name in dict.fromkeys([*self.reference.inputs, "smoking_status"]):
+            if name in own:
+                continue
+            field = FIELDS[name]
+            if field.kind == "category":
+                fields.append(InputField(name, "categorical", tuple(str(v) for v in field.levels)))
+            else:
+                fields.append(InputField(name, "numeric"))
         return fields
 
     def _prepare(self, raw: pd.DataFrame) -> pd.DataFrame:
@@ -165,12 +273,16 @@ class ClinicalModel:
         """One request -> the model's input row (as in training) and warnings.
 
         Every input field must be sent; ``None`` means unknown (imputed as in training).
+        PLCOm2012's extra inputs (``reference_inputs``) may be sent too; the model ignores
+        them.
         """
         names = [f.name for f in self.inputs]
-        unknown = sorted(set(features) - set(names))
+        extra = [f.name for f in self.reference_inputs]
+        unknown = sorted(set(features) - set(names) - set(extra))
         missing = [n for n in names if n not in features]
         if unknown:
-            raise ValueError(f"Unknown feature(s) {unknown}; expected {names}")
+            also = f" (and optionally {extra} for {REFERENCE_MODEL})" if extra else ""
+            raise ValueError(f"Unknown feature(s) {unknown}; expected {names}{also}")
         if missing:
             raise ValueError(f"Missing feature(s) {missing}; send null for an unknown value")
         warnings = []
@@ -189,18 +301,74 @@ class ClinicalModel:
                         f"'{f.name}' = {value!r} was not seen in training; the model treats "
                         "it as none of the known categories"
                     )
-        raw = pd.DataFrame([{_REQUEST_ID: "request", _REQUEST_LABEL: 0, **dict(features)}])
+        for f in self.reference_inputs:
+            value = features.get(f.name)
+            bad = not _is_number(value) or not math.isfinite(value)
+            if f.kind == "numeric" and value is not None and bad:
+                raise ValueError(f"'{f.name}' must be a finite number or null")
+        row = {n: features[n] for n in names}
+        raw = pd.DataFrame([{_REQUEST_ID: "request", _REQUEST_LABEL: 0, **row}])
         X = self._prepare(raw)[self.numeric + self.categorical]
         return X, warnings
 
-    def predict(self, features: Mapping[str, Any], *, explain: bool = True) -> Prediction:
+    def reference_risk(self, features: Mapping[str, Any]) -> dict[str, Any]:
+        """PLCOm2012's probability for the request (``None`` with a ``note`` when it does
+        not apply or cannot be computed). Its inputs are checked as schema fields."""
+        out: dict[str, Any] = {
+            "model": REFERENCE_MODEL,
+            "probability": None,
+            "horizon_years": HORIZON_YEARS,
+            "note": None,
+            "source": SOURCE,
+        }
+        if self.reference is None:
+            out["note"] = self.reference_note
+            return out
+        needed = list(dict.fromkeys([*self.reference.inputs, "smoking_status"]))
+        row = pd.DataFrame([{n: features.get(n) for n in needed}], dtype=object)
+        try:
+            checked, _ = validate_schema(row, ranges=None)  # codings and logic checks
+        except SchemaError as exc:
+            raise ValueError(f"{REFERENCE_MODEL} inputs: {exc}") from exc
+        if checked["smoking_status"].iloc[0] == "never":
+            out["note"] = f"{REFERENCE_MODEL} applies to ever-smokers only."
+            return out
+        missing = [n for n in needed if pd.isna(checked[n].iloc[0])]
+        if missing:
+            out["note"] = f"{REFERENCE_MODEL} needs {', '.join(missing)} (sent as unknown)."
+            return out
+        prob = float(self.reference.probability(checked)[0])
+        if not math.isfinite(prob):
+            out["note"] = f"{REFERENCE_MODEL} has no coefficient for one of the values given."
+            return out
+        out["probability"] = prob
+        return out
+
+    def predict(
+        self,
+        features: Mapping[str, Any],
+        *,
+        explain: bool = True,
+        top_k: int = TOP_FACTORS,
+        figure: bool = False,
+    ) -> Prediction:
+        """Probability, PLCOm2012's probability and (with ``explain``) SHAP values, the
+        ``top_k`` factors in words and (with ``figure``) a waterfall PNG, in ``details``."""
         X, warnings = self.features_frame(features)
         prob = float(self.pipe.predict_proba(X)[:, 1][0])
         out = Prediction(probability=prob, warnings=warnings)
+        out.details["plcom2012"] = self.reference_risk(features)
         if explain and self.background is not None:
             values = explain_pipeline(self.pipe, self.background, X, groups=self.groups)
             out.base_value = values.base_value
             out.contributions = {k: float(v) for k, v in values.values.iloc[0].items()}
+            shown = X.iloc[0].to_dict()
+            out.details["top_factors"] = top_factors(out.contributions, shown, top_k)
+            out.details["interpretation"] = SHAP_INTERPRETATION
+            if figure:
+                out.details["waterfall_png"] = waterfall_png(
+                    out.contributions, out.base_value, shown, title="Clinical model: this patient"
+                )
         return out
 
     def info(self) -> dict[str, Any]:
@@ -212,6 +380,15 @@ class ClinicalModel:
             "explanations": self.background is not None,
             "note": self.note,
             "inputs": [f.to_dict() for f in self.inputs],
+            # Optional inputs used only by PLCOm2012 (the model does not take them).
+            "reference_inputs": [f.to_dict() for f in self.reference_inputs],
+            "reference_model": {
+                "model": REFERENCE_MODEL,
+                "available": self.reference is not None,
+                "horizon_years": HORIZON_YEARS,
+                "note": self.reference_note,
+                "source": SOURCE,
+            },
             # Model features computed from inputs, as in training.
             "derived": (
                 {

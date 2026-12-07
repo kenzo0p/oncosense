@@ -493,6 +493,7 @@ def train_serving_stages(root, n: int = 60):
         "serving": {
             "clinical_run": "latest",
             "ct_run": "latest",
+            "ctnodule_run": None,  # the nodule model: tests/test_serving_nodules.py
             "fusion_run": "latest",
             "explain": True,
             "background_size": 50,
