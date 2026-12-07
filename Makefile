@@ -8,7 +8,7 @@ CT_WORKERS ?= 1
 CT_INPUT ?= data/raw/luna16
 CT_OUTPUT ?= data/processed/ct_cache
 
-.PHONY: help install lint format test check split synthetic-clinical train-clinical preprocess-ct preprocess-ct-folder patches train-ct train-nodules train-nodules-2d train-fusion train-fusion-nodules luna25-clinical explain explain-tabular explain-ct explain-nodules report api app docker clean
+.PHONY: help install lint format test check split synthetic-clinical train-clinical preprocess-ct preprocess-ct-folder patches train-ct train-nodules train-nodules-2d train-fusion train-fusion-nodules luna25-clinical explain explain-tabular explain-ct explain-nodules report api app docker demo demo-api demo-clean clean
 
 help:
 	@echo "make install  - install package + dev tools into the active Python"
@@ -36,6 +36,9 @@ help:
 	@echo "make api      - serve the trained runs in configs/serving.yaml (FastAPI, reload)"
 	@echo "make app      - run the Streamlit app (a client of make api)"
 	@echo "make docker   - build and run the API and the app (docker compose)"
+	@echo "make demo      - SYNTHETIC demo: made-up patients and scans, Stages 1-3 (data/demo/)"
+	@echo "make demo-api  - serve the demo runs (configs/serving_demo.yaml); then make app"
+	@echo "make demo-clean - remove the demo (data/demo/)"
 	@echo "make clean    - remove caches"
 
 install:
@@ -121,6 +124,21 @@ app:
 
 docker:
 	docker compose up --build
+
+# SYNTHETIC demo (src/lungrisk/demo.py): made-up patients, nodule patches and example scans,
+# then Stages 1, 2 and 3 on them, each in its own process (torch and xgboost never share
+# one). Everything goes to data/demo/ (gitignored), never reports/. Results mean nothing.
+demo:
+	$(PYTHON) -m lungrisk.demo --config configs/demo.yaml
+	$(PYTHON) -m lungrisk.clinical.train --config configs/demo_clinical.yaml
+	$(PYTHON) -m lungrisk.ct.train --config configs/demo_nodules.yaml
+	$(PYTHON) -m lungrisk.fusion.train --config configs/demo_fusion.yaml
+
+demo-api:
+	LUNGRISK_SERVING_CONFIG=configs/serving_demo.yaml $(PYTHON) -m uvicorn api.main:app
+
+demo-clean:
+	rm -rf data/demo
 
 clean:
 	rm -rf .pytest_cache .ruff_cache

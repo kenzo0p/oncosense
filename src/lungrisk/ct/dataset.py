@@ -33,6 +33,9 @@ datasets are made by :func:`nodule_datasets`.
    (:func:`lungrisk.ct.deid.strip_metadata`).
 5. **Class counts** per dataset and split are printed and saved to the run's metrics.
 
+The synthetic demo (``lungrisk.demo``, ``make demo``) writes made-up patches in this
+format with ``dataset: synthetic`` (``task: malignancy``).
+
 Outputs under ``data.patches_dir`` (gitignored): ``patches.csv`` (extracted patches, with
 patient IDs), ``patch_failures.csv``, ``settings.yaml``. Tests in
 ``tests/test_ct_dataset.py``.
@@ -81,9 +84,15 @@ from lungrisk.ct.preprocess import HU_AIR, window_and_scale
 logger = get_logger(__name__)
 
 LUNA25, LUNA16 = "luna25", "luna16"
-DATASETS = (LUNA25, LUNA16)
-TASKS = {LUNA25: "malignancy", LUNA16: "nodule"}
-LABEL_NAMES = {LUNA25: ("benign", "malignant"), LUNA16: ("non-nodule", "nodule")}
+# Made-up nodule patches of the synthetic demo (lungrisk.demo), in the LUNA25 format.
+SYNTHETIC = "synthetic"
+DATASETS = (LUNA25, LUNA16, SYNTHETIC)
+TASKS = {LUNA25: "malignancy", LUNA16: "nodule", SYNTHETIC: "malignancy"}
+LABEL_NAMES = {
+    LUNA25: ("benign", "malignant"),
+    LUNA16: ("non-nodule", "nodule"),
+    SYNTHETIC: ("benign", "malignant"),
+}
 VAL = "val"
 SPLITS = (TRAIN, VAL, TEST)
 SPLITS_FORMAT = "lungrisk-patient-splits"
@@ -730,10 +739,10 @@ def load_patch_table(cfg: Mapping[str, Any]) -> pd.DataFrame:
 def nodule_datasets(
     cfg: Mapping[str, Any], dataset: str = LUNA25, *, dims: int = 3
 ) -> dict[str, NodulePatchDataset]:
-    """``{train, val, test: NodulePatchDataset}`` for ``dataset`` (``luna25`` malignancy or
-    ``luna16`` nodule vs not), from ``make patches`` output. Training gets the random
-    augmentation, val / test the centre crop. ``dims=2``: three central orthogonal slices
-    (the 2D CNN baseline)."""
+    """``{train, val, test: NodulePatchDataset}`` for ``dataset`` (``luna25`` malignancy,
+    ``luna16`` nodule vs not, or the demo's ``synthetic``), from ``make patches`` output.
+    Training gets the random augmentation, val / test the centre crop. ``dims=2``: three
+    central orthogonal slices (the 2D CNN baseline)."""
     if dataset not in DATASETS:
         raise ValueError(f"dataset must be one of {DATASETS}")
     patient_col = cfg["data"]["patient_col"]

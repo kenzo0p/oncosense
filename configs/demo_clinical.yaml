@@ -1,0 +1,37 @@
+# SYNTHETIC DEMO, Stage 1 (make demo): the three Stage 1 model types on the made-up
+# features of data/demo/clinical.csv (lungrisk/demo.py). Not compared with PLCOm2012: the
+# demo features are not its predictors.
+extends: demo.yaml
+run_name: synthetic_demo_clinical
+
+data:
+  source: table
+
+features: # lungrisk.demo.FEATURES
+  numeric: [demo_marker_a, demo_marker_b]
+  categorical: [demo_group]
+
+preprocess:
+  missing_indicator: true
+
+models:
+  logistic_regression:
+    params: {C: 1.0}
+  xgboost:
+    params: {n_estimators: 100, max_depth: 2, learning_rate: 0.1}
+  mlp:
+    params: {hidden_layer_sizes: [16], alpha: 0.001, max_iter: 500}
+
+class_weight: balanced
+recalibrate: sigmoid
+primary_model: auto
+
+cv:
+  n_splits: 5
+
+plcom2012:
+  config: null
+
+evaluation:
+  calibration_bins: 10
+  comparison_csv: data/demo/reports/stage1_metrics.csv

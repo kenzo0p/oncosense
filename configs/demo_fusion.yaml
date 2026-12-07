@@ -1,0 +1,27 @@
+# SYNTHETIC DEMO, Stage 3 (make demo): the demo's clinical risk stacked with its nodule
+# score, as configs/fusion_nodules.yaml does for LUNA25.
+extends: demo.yaml
+run_name: synthetic_demo_fusion
+
+fusion:
+  strategy: late
+  inputs:
+    clinical: latest:synthetic_demo_clinical
+    ctnodule: latest:synthetic_demo_nodules
+  # The made-up labels have no follow-up time; the trainer needs a horizon, so the demo
+  # gives 1 (a placeholder, meaningless here).
+  horizon_years: 1
+  calibration:
+    val_size: 0.5
+    methods: [platt, isotonic]
+    cv_folds: 5
+
+cv:
+  n_splits: 5
+
+model:
+  type: logistic_regression
+  params: {}
+
+evaluation:
+  comparison_csv: data/demo/reports/stage3_metrics.csv

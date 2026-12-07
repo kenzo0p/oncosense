@@ -61,6 +61,7 @@ make api     # FastAPI on http://127.0.0.1:8000/docs (see Serving)
 make app     # Streamlit app on http://localhost:8501, talks to the API
 make docker  # both in containers (docker compose up --build)
 make report  # regenerate the report tables and figures in reports/ (see Report)
+make demo    # SYNTHETIC demo of every stage, no real data needed (see Synthetic demo)
 ```
 
 A training script follows this pattern:
@@ -566,6 +567,30 @@ the app (http://127.0.0.1:8501) from one image (`Dockerfile`, Python 3.11, CPU t
 `configs/`, `data/`, `models/` and `reports/` are mounted read-only, never copied into the
 image (`.dockerignore`); lungmask weights go to a cache volume. Both ports listen on this
 machine only.
+
+### Synthetic demo
+
+To show the API and app working without any real data:
+
+```bash
+make demo       # made-up patients, nodule patches and example scans; Stages 1-3 (~5 min CPU)
+make demo-api   # serve the demo runs (configs/serving_demo.yaml)
+make app        # http://localhost:8501
+make demo-clean # remove the demo (data/demo/)
+```
+
+`lungrisk.demo` makes 360 made-up patients (`DEMO0001`...), a clinical table with three
+generic features (`demo_marker_a`, `demo_marker_b`, `demo_group`; arbitrary effects, no
+clinical meaning), 1-2 synthetic nodule patches per patient (`dataset: synthetic`, cut as
+`make patches` cuts them) and two chest-like example scans to upload,
+`data/demo/scans/demo_scan_{1,2}.mhd` + `.raw`, with their nodule coordinates in
+`data/demo/scans/README.txt`. Then the clinical models, the 3D nodule model and the
+fusion model are trained on them with the usual trainers (`configs/demo_*.yaml`) and the
+demo's own patient split. Everything, runs included, goes to `data/demo/` (gitignored),
+never `reports/`, so `make report` and `configs/serving.yaml` never see it. The API adds
+`serving.notice` ("SYNTHETIC DEMO: ...") to every answer and the app shows it on every
+page. The demo's numbers show that the software runs and nothing else: never report them,
+and never describe these models as trained on LUNA16, LUNA25 or NLST.
 
 ## Report
 

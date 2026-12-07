@@ -12,6 +12,9 @@ is loaded once, at startup.
 * ``POST /predict/ct/scan``: a scan -> the whole-scan model's probability.
 * ``POST /predict/fusion``: the input stages' probabilities -> the combined one.
 
+``serving.notice`` (set in ``configs/serving_demo.yaml``, the synthetic demo of
+``make demo``) is returned by /health, /models and every prediction as ``notice``.
+
 This process holds the clinical and fusion models (scikit-learn / xgboost, shap) and
 never imports torch; the CT models run in separate worker processes (see CLAUDE.md).
 Request bodies (clinical values, scans, file names) are not logged or stored.
@@ -154,6 +157,7 @@ class PredictionResponse(BaseModel):
     contributions: dict[str, float] | None = None
     contributions_unit: str | None = None
     warnings: list[str] = []
+    notice: str | None = None  # serving.notice, e.g. that the models are a synthetic demo
     disclaimer: str = DISCLAIMER
 
 
@@ -216,7 +220,11 @@ def _served(request: Request, stage: str) -> Any:
     return model
 
 
-def _fields(model: Any, pred: Prediction) -> dict[str, Any]:
+def _notice(request: Request) -> str | None:
+    return getattr(request.app.state, "notice", None)
+
+
+def _fields(request: Request, model: Any, pred: Prediction) -> dict[str, Any]:
     return {
         "stage": model.stage,
         "run": model.run.name,
@@ -226,6 +234,7 @@ def _fields(model: Any, pred: Prediction) -> dict[str, Any]:
         "contributions": pred.contributions,
         "contributions_unit": "SHAP value, log-odds" if pred.contributions is not None else None,
         "warnings": pred.warnings,
+        "notice": _notice(request),
     }
 
 
@@ -252,6 +261,15 @@ def _ct_call(fn: Callable[[], Prediction]) -> Prediction:
         raise HTTPException(504, str(exc)) from exc
 
 
+def serving_notice(cfg: dict[str, Any]) -> str | None:
+    """``serving.notice``: text added to /health, /models and every prediction (e.g. that
+    the served models are the synthetic demo of ``make demo``), or None."""
+    notice = (cfg.get("serving") or {}).get("notice")
+    if notice is not None and (not isinstance(notice, str) or not notice.strip()):
+        raise ValueError("serving.notice must be non-empty text or null")
+    return notice.strip() if notice is not None else None
+
+
 def create_app(config: dict[str, Any] | str | Path | None = None) -> FastAPI:
     """The API; models are loaded at startup from ``config`` (a dict or a YAML path)."""
 
@@ -262,6 +280,7 @@ def create_app(config: dict[str, Any] | str | Path | None = None) -> FastAPI:
             if isinstance(config, dict)
             else load_config(config or os.environ.get(CONFIG_ENV, DEFAULT_CONFIG))
         )
+        app.state.notice = serving_notice(cfg)
         models = load_models(cfg)
         app.state.models = models
         limits = [
@@ -327,6 +346,7 @@ def create_app(config: dict[str, Any] | str | Path | None = None) -> FastAPI:
             "status": "ok",
             "version": __version__,
             "models": {s: status[s].to_dict() for s in STAGES if s in status},
+            "notice": _notice(request),
             "disclaimer": DISCLAIMER,
         }
 
@@ -340,7 +360,7 @@ def create_app(config: dict[str, Any] | str | Path | None = None) -> FastAPI:
                 out[stage] = {"available": True, **model.info()}
             elif stage in served.status:
                 out[stage] = {"stage": stage, **served.status[stage].to_dict()}
-        return {"models": out, "disclaimer": DISCLAIMER}
+        return {"models": out, "notice": _notice(request), "disclaimer": DISCLAIMER}
 
     @app.get("/models/{stage}/calibration", response_class=FileResponse)
     def calibration(request: Request, stage: Stage) -> FileResponse:
@@ -365,7 +385,7 @@ def create_app(config: dict[str, Any] | str | Path | None = None) -> FastAPI:
         )
         d = pred.details
         return ClinicalResponse(
-            **_fields(model, pred),
+            **_fields(request, model, pred),
             plcom2012=d["plcom2012"],
             top_factors=d.get("top_factors"),
             interpretation=d.get("interpretation"),
@@ -376,7 +396,7 @@ def create_app(config: dict[str, Any] | str | Path | None = None) -> FastAPI:
     def predict_fusion(request: Request, body: FusionRequest) -> PredictionResponse:
         model = _served(request, "fusion")
         pred = _predict(lambda: model.predict(body.probabilities, explain=body.explain))
-        return PredictionResponse(**_fields(model, pred))
+        return PredictionResponse(**_fields(request, model, pred))
 
     @app.post(CT_NODULES_PATH)
     def predict_ct(
@@ -395,7 +415,7 @@ def create_app(config: dict[str, Any] | str | Path | None = None) -> FastAPI:
         uploads = [(f.file, f.filename) for f in files]
         pred = _ct_call(lambda: model.predict_upload(uploads, centres))
         return NoduleResponse(
-            **_fields(model, pred),
+            **_fields(request, model, pred),
             patient_score=pred.details["patient_score"],
             nodules=[
                 NoduleResult(
@@ -416,7 +436,8 @@ def create_app(config: dict[str, Any] | str | Path | None = None) -> FastAPI:
     ) -> PredictionResponse:
         model = _served(request, "ct")
         uploads = [(f.file, f.filename) for f in files]
-        return PredictionResponse(**_fields(model, _ct_call(lambda: model.predict_upload(uploads))))
+        pred = _ct_call(lambda: model.predict_upload(uploads))
+        return PredictionResponse(**_fields(request, model, pred))
 
     return app
 

@@ -74,6 +74,9 @@ make report    # scripts/make_report_figures.py: tables + figures in reports/ fr
 make api       # uvicorn api.main:app --reload (serves configs/serving.yaml runs)
 make app       # streamlit run app/streamlit_app.py (client of the API)
 make docker    # docker compose up --build (API + app; data/models/reports mounted read-only)
+make demo      # SYNTHETIC demo: made-up patients/scans, Stages 1-3, all in data/demo/
+make demo-api  # serve the demo (configs/serving_demo.yaml: notice on every answer)
+make demo-clean  # rm -rf data/demo
 ```
 
 The Makefile uses `.venv/bin/python` when it exists. Python 3.11 only.
@@ -101,6 +104,9 @@ The Makefile uses `.venv/bin/python` when it exists. Python 3.11 only.
   (`serving/ct_service.py` starts `serving/ct_worker.py`); never import `ct_worker`,
   `lungrisk.ct.*` or `lungrisk.explain.nodules` / `saliency` in the API.
   `tests/test_openmp_processes.py` enforces this.
+- The synthetic demo (`lungrisk/demo.py`, `configs/demo*.yaml`, `serving_demo.yaml`)
+  writes only to `data/demo/` (runs included), never `reports/`; its results are never
+  reported, and its models are never described as trained on a real dataset.
 - Research prototype: UI and API text must say it is not for clinical use
   (`lungrisk.serving.common.DISCLAIMER`, in every API response). Never log request
   values, uploaded scans or upload file names.

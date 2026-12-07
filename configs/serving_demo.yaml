@@ -1,0 +1,26 @@
+# SYNTHETIC DEMO serving (make demo-api, then make app): the runs of `make demo`, from
+# data/demo/. `notice` goes in /health, /models and every prediction, and the app shows it
+# on every page. Research prototype. Not a medical device; not for clinical use.
+extends: demo.yaml
+run_name: serving_demo
+
+serving:
+  notice: >-
+    SYNTHETIC DEMO: these models were trained on made-up patients and scans (make demo).
+    Their numbers only show that the software runs; they mean nothing for any person.
+  clinical_run: latest
+  ct_run: null # the whole-scan model is not part of the demo
+  ctnodule_run: latest
+  fusion_run: latest
+  explain: true
+  background_size: 100
+  ct:
+    device: auto
+    max_upload_mb: 256
+    timeout_s: 300
+    start_timeout_s: 300
+    verify_patients: 4
+  ctnodule:
+    max_nodules: 10
+    target_layer: layer2 # an 8^3 map on the 32^3 demo patches (layer4: 2^3)
+    verify_patches: 8

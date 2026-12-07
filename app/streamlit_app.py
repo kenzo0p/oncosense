@@ -5,6 +5,9 @@ the waterfall figure) and *CT scan* (nodule scores with Grad-CAM images, and the
 whole-scan model when it is served). When a combined (fusion) model is served, a card
 below the tabs combines the two estimates.
 
+A ``notice`` from the API (``serving.notice``, e.g. the synthetic demo of ``make demo``)
+is shown on every page and in the sidebar.
+
 All models run in the API; this process only sends requests (``LUNGRISK_API_URL``,
 default http://127.0.0.1:8000) and shows the answers, so it never loads torch,
 xgboost or shap. Entered values and uploaded scans are not stored here.
@@ -262,11 +265,15 @@ with st.sidebar:
     url = st.text_input("API URL", value=os.environ.get(API_URL_ENV, api.DEFAULT_URL))
     client = api.LungRiskClient(url)
     try:
-        models = client.models()["models"]
+        listing = client.models()
     except api.ApiError as exc:
         st.error(f"API not reachable: {exc}")
         st.caption("Start it with `make api`.")
         st.stop()
+    models = listing["models"]
+    notice = listing.get("notice")
+    if notice:
+        st.warning(notice)
     for stage, title in TITLES.items():
         model = models.get(stage) or {}
         if model.get("available"):
@@ -275,6 +282,9 @@ with st.sidebar:
         else:
             st.warning(f"{title}: unavailable. {model.get('reason') or ''}")
     st.caption(f"lungrisk v{__version__}")
+
+if notice:  # e.g. the synthetic demo (serving.notice): on every page, above the results
+    st.warning(notice)
 
 patient, ct = st.tabs(["Patient details", "CT scan"])
 with patient:

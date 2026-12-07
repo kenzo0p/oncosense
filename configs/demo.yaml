@@ -1,0 +1,49 @@
+# SYNTHETIC DEMO (lungrisk/demo.py): every stage trained on made-up patients and scans, to
+# show the software working end to end without real data. The results mean nothing for
+# any person: never report them, nor describe these models as trained on a real dataset.
+#   make demo        (data, then Stage 1, 2 and 3: configs/demo_*.yaml)
+#   make demo-api    (configs/serving_demo.yaml), then make app
+#   make demo-clean  (removes data/demo/)
+# Everything the demo writes (data, runs, models, predictions, tables) stays in data/demo/
+# (gitignored), away from reports/, so `make report` and configs/serving.yaml never see it.
+extends: base.yaml
+run_name: synthetic_demo_data
+
+paths:
+  raw_dir: data/demo
+  processed_dir: data/demo
+  reports_dir: data/demo/reports # the demo's runs: data/demo/reports/runs/
+  models_dir: data/demo/models
+  predictions_dir: data/demo/predictions
+  explanations_dir: data/demo/explanations
+
+data:
+  clinical_path: data/demo/clinical.csv
+  patches_dir: data/demo/patches
+  splits_json: data/demo/splits.json
+
+split:
+  file: data/demo/splits.csv # the demo's own shared split (never the real one)
+  test_size: 0.25
+  # Stage 1: validation share of all patients; Stage 2: of the training patients (whose
+  # validation patients are the ones Stage 3 is fitted on).
+  val_size: 0.25
+
+demo: # lungrisk.demo: arbitrary sizes for a demo that trains in minutes on a laptop CPU
+  dir: data/demo
+  n_patients: 360
+  positive_rate: 0.3
+  missing_rate: 0.05
+  nodules_per_patient: [1, 2]
+  scan: # the example scans to upload: 307 x 250 x 240 mm, about 12 MB each
+    size_xyz: [256, 208, 120]
+    spacing_mm: [1.2, 1.2, 2.0]
+
+patches: # as configs/nodules.yaml, smaller so the demo trains quickly (40 mm, 40^3 voxels)
+  size_mm: 40
+  spacing_mm: 1.0
+  hu_window: [-1000, 400] # the window of configs/nodules.yaml
+  dtype: float16
+
+evaluation:
+  n_bootstrap: 500

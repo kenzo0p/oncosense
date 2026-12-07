@@ -17,7 +17,7 @@ from conftest import (
 )
 from fastapi.testclient import TestClient
 
-from api.main import CONFIG_ENV, create_app
+from api.main import CONFIG_ENV, create_app, serving_notice
 from lungrisk.clinical.plco import HORIZON_YEARS, PLCOm2012
 from lungrisk.clinical.train import train_clinical
 from lungrisk.common.predictions import load_predictions
@@ -51,6 +51,7 @@ def test_health_lists_every_stage_with_the_disclaimer(api):
     body = client.get("/health").json()
     assert body["status"] == "ok" and body["disclaimer"] == DISCLAIMER
     assert "not for clinical use" in DISCLAIMER
+    assert body["notice"] is None  # serving.notice is not set
     for stage in ("clinical", "ct", "fusion"):
         assert body["models"][stage] == {
             "available": True,
@@ -291,6 +292,27 @@ def test_fusion_is_only_served_with_the_input_runs_it_was_trained_on(tmp_path):
         status = client.get("/health").json()["models"]
         assert status["clinical"]["run"] == first
         assert "no ct model is served" in status["fusion"]["reason"]
+
+
+def test_a_serving_notice_is_in_every_answer(tmp_path):
+    cfg, _ = train_tabular_stages(tmp_path, make_clinical_df())
+    notice = "SYNTHETIC DEMO: made-up models"
+    served = serving_cfg(cfg)
+    served["serving"]["notice"] = f"  {notice}\n"
+    with TestClient(create_app(served)) as client:
+        assert client.get("/health").json()["notice"] == notice
+        assert client.get("/models").json()["notice"] == notice
+        r = client.post("/predict/clinical", json={"features": GOOD, "figure": False})
+        assert r.status_code == 200
+        assert r.json()["notice"] == notice and r.json()["disclaimer"] == DISCLAIMER
+
+
+@pytest.mark.parametrize("notice", ["", "   ", 3, ["a"]])
+def test_a_bad_serving_notice_is_refused(notice):
+    with pytest.raises(ValueError, match=r"serving\.notice"):
+        serving_notice({"serving": {"notice": notice}})
+    assert serving_notice({"serving": {"notice": None}}) is None
+    assert serving_notice({}) is None
 
 
 def test_missing_calibration_plot_is_404(tmp_path):

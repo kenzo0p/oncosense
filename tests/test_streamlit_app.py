@@ -101,6 +101,7 @@ NODULE_RESULT = {
 class FakeClient:
     url = None
     fail = None
+    notice = None
     calls: ClassVar[list] = []
 
     def __init__(self, base_url, **kwargs):
@@ -109,7 +110,7 @@ class FakeClient:
     def models(self):
         if FakeClient.fail:
             raise api.ApiError(FakeClient.fail)
-        return {"models": MODELS, "disclaimer": DISCLAIMER}
+        return {"models": MODELS, "notice": FakeClient.notice, "disclaimer": DISCLAIMER}
 
     def calibration_plot(self, stage):
         return None
@@ -121,7 +122,7 @@ class FakeClient:
 
 @pytest.fixture
 def app(monkeypatch):
-    FakeClient.url, FakeClient.fail, FakeClient.calls = None, None, []
+    FakeClient.url, FakeClient.fail, FakeClient.notice, FakeClient.calls = None, None, None, []
     monkeypatch.setattr(api, "LungRiskClient", FakeClient)
     monkeypatch.setenv("LUNGRISK_API_URL", "http://api.test:1234")
     return AppTest.from_file(APP, default_timeout=30)
@@ -138,6 +139,17 @@ def test_banner_disclaimer_two_tabs_and_model_status(app):
     assert "run_clinical" in app.sidebar.success[0].value
     assert any("serving.ct_run is null" in w.value for w in app.sidebar.warning)
     assert any("AUC 0.800 (95% CI 0.700-0.900)" in c.value for c in app.caption)
+
+
+def test_a_serving_notice_is_shown_on_the_page_and_in_the_sidebar(app):
+    app.run()
+    assert not any("SYNTHETIC" in w.value for w in app.warning)
+    FakeClient.notice = "SYNTHETIC DEMO: made-up models"
+    app.run()
+    assert not app.exception
+    assert app.error[0].value == BANNER  # the banner stays first
+    assert any(w.value == FakeClient.notice for w in app.main.warning)
+    assert any(w.value == FakeClient.notice for w in app.sidebar.warning)
 
 
 def test_unreachable_api_still_shows_the_banner(app):

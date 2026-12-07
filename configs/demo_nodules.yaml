@@ -1,0 +1,37 @@
+# SYNTHETIC DEMO, Stage 2 (make demo): the 3D nodule model of configs/stage2_nodules.yaml
+# on the made-up patches of data/demo/patches (dataset: synthetic), shorter training.
+extends: demo.yaml
+task: nodule_malignancy
+run_name: synthetic_demo_nodules
+
+augment: # as configs/nodules.yaml, with a 32^3 crop of the 40^3 patch
+  crop: 32
+  flip_axes: [0, 1, 2]
+  flip_prob: 0.5
+  rotate90_planes: [[1, 2]]
+  rotate90_prob: 0.5
+  intensity_shift: 0.05
+  intensity_prob: 0.5
+
+model:
+  architecture: resnet18_3d
+
+train:
+  dataset: synthetic
+  loss: weighted_bce
+  focal_gamma: 2.0
+  focal_alpha: 0.25
+  epochs: 8
+  batch_size: 16
+  lr: 1.0e-3
+  weight_decay: 1.0e-2
+  warmup_epochs: 1
+  min_lr_ratio: 0.01
+  amp: true # CUDA only
+  early_stopping_patience: 4
+  num_workers: 0
+  device: auto
+
+evaluation:
+  specificity: 0.9
+  runs_csv: data/demo/reports/stage2_runs.csv
