@@ -285,6 +285,7 @@ def test_stage_1_2_3_chain_on_one_shared_split(tmp_path_factory):
             "run_name": "fusion_chain",
             "fusion": {
                 "strategy": "late",
+                "horizon_years": 1,
                 "inputs": {
                     "clinical": str(clinical_result.predictions_path),
                     "ct": str(ct_result.predictions_path),

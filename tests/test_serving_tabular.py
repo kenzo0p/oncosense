@@ -220,6 +220,43 @@ def test_fusion_contributions_per_stage_add_up(tabular):
     assert set(coefs) == {"logit(prob_clinical)", "logit(prob_ct)"}
 
 
+@pytest.fixture(scope="module", params=["platt", "isotonic"])
+def recalibrated(request, tmp_path_factory):
+    """A fusion run recalibrated on its validation patients with one method."""
+    root = tmp_path_factory.mktemp(f"serving_fusion_{request.param}")
+    calibration = {"val_size": 0.5, "methods": [request.param], "cv_folds": 3}
+    cfg, _ = train_tabular_stages(root, make_clinical_df(), fusion_calibration=calibration)
+    return request.param, resolve_stage_run(cfg, "fusion")
+
+
+def test_recalibrated_fusion_is_served(recalibrated):
+    method, run = recalibrated
+    model = FusionModel(run, background_size=50, seed=7)
+    assert model.verified and model.calibration == method
+    test = run.predictions.query("split == 'test'")
+    inputs = fusion_inputs(model)
+    probs = [
+        model.predict(inputs.loc[p].to_dict(), explain=False).probability
+        for p in test["patient_id"]
+    ]
+    np.testing.assert_allclose(probs, test["prob"], atol=1e-9)
+
+    info = model.info()
+    assert info["calibration"] == method and info["horizon_years"] == 1
+    assert set(info["coefficients"]) == {"logit(prob_clinical)", "logit(prob_ct)"}
+    pred = model.predict({"clinical": 0.2, "ct": 0.9})
+    assert 0 <= pred.probability <= 1
+    if method == "platt":  # additive in log-odds: explained as before
+        assert model.note is None and info["explanations"]
+        logit = math.log(pred.probability / (1 - pred.probability))
+        total = pred.base_value + sum(pred.contributions.values())
+        assert total == pytest.approx(logit, abs=1e-6)
+    else:  # a step map: served without SHAP values, and says so
+        assert model.background is None and not info["explanations"]
+        assert pred.contributions is None and pred.base_value is None
+        assert "isotonic" in model.note and info["note"] == model.note
+
+
 @pytest.mark.parametrize(
     ("probabilities", "match"),
     [

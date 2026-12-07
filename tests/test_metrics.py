@@ -8,6 +8,7 @@ from lungrisk.common.metrics import (
     calibration_slope_intercept,
     evaluate_binary,
     plot_calibration,
+    plot_calibration_comparison,
     sensitivity_at_specificity,
     sensitivity_specificity,
 )
@@ -74,6 +75,24 @@ def test_plot_calibration_writes_png(tmp_path, scores):
     out = plot_calibration(y, p, tmp_path / "figs" / "cal.png", n_bins=5)
     assert out.exists()
     assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_plot_calibration_comparison_writes_one_png(tmp_path, scores):
+    y, p = scores
+    curves = {"clinical": (y, p), "ct": (y, 1 - p), "fused": (y, np.sqrt(p))}
+    before = p.copy()
+    out = plot_calibration_comparison(curves, tmp_path / "figs" / "cmp.png", n_bins=5, title="t")
+    assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    np.testing.assert_array_equal(p, before)
+
+
+def test_plot_calibration_comparison_errors(tmp_path, scores):
+    y, p = scores
+    with pytest.raises(ValueError, match="No curves"):
+        plot_calibration_comparison({}, tmp_path / "cmp.png")
+    with pytest.raises(ValueError):
+        plot_calibration_comparison({"bad": (y, p * 2)}, tmp_path / "cmp.png")
+    assert not (tmp_path / "cmp.png").exists()
 
 
 def test_auc_difference_of_a_model_with_itself_is_zero(scores):

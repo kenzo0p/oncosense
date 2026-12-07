@@ -19,7 +19,7 @@ so the correlation between their predictions is kept.
 from __future__ import annotations
 
 import warnings
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -350,6 +350,40 @@ def calibration_slope_intercept(
         if abs(step) < 1e-10:
             break
     return CalibrationFit(slope=slope, intercept=float(a))
+
+
+def plot_calibration_comparison(
+    curves: Mapping[str, tuple[ArrayLike, ArrayLike]],
+    path: str | Path,
+    *,
+    n_bins: int = 10,
+    strategy: str = "uniform",
+    title: str | None = None,
+) -> Path:
+    """One reliability diagram with a curve per model: ``curves[name] = (y_true, y_prob)``
+    (e.g. clinical only, CT only and fused on the same patients). No pyplot (headless)."""
+    if not curves:
+        raise ValueError("No curves to plot")
+    fig = Figure(figsize=(5.5, 6), layout="constrained")
+    ax = fig.subplots()
+    ax.plot([0, 1], [0, 1], linestyle="--", color="grey", label="Perfectly calibrated")
+    for name, (y_true, y_prob) in curves.items():
+        y, p = _validate_binary_inputs(y_true, y_prob)
+        frac_pos, mean_pred = calibration_curve(y, p, n_bins=n_bins, strategy=strategy)
+        brier = brier_score_loss(y, p)
+        ax.plot(mean_pred, frac_pos, marker="o", label=f"{name} (Brier = {brier:.3f}, n={len(y)})")
+    ax.set(
+        xlim=(0, 1),
+        ylim=(0, 1),
+        xlabel="Predicted probability",
+        ylabel="Observed fraction of positives",
+        title=title or "Calibration",
+    )
+    fig.legend(loc="outside lower center", ncols=2, fontsize="small")
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=150)
+    return path
 
 
 def plot_calibration(

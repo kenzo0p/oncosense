@@ -43,6 +43,7 @@ from lungrisk.common.predictions import (
 )
 from lungrisk.explain.runs import StageRun
 from lungrisk.explain.tabular import check_reproduces, explain_pipeline, sample_background
+from lungrisk.fusion.calibration import base_estimator, calibration_method
 from lungrisk.fusion.stacking import combine_predictions, prob_column
 from lungrisk.serving.common import InputField, Prediction, run_metrics
 
@@ -244,10 +245,16 @@ class FusionModel:
             raise ValueError(f"Fusion run {run.name!r}: inputs and input_features disagree")
         self.groups = {prob_column(s): s for s in self.input_paths}
         self.pipe = joblib.load(run.model_path)
+        self.calibration = calibration_method(self.pipe)
+        # Isotonic recalibration is a step map: SHAP values of the log-odds would not add
+        # up to the returned probability, so such runs are served without them.
+        explainable = self.calibration != "isotonic"
         self.background: pd.DataFrame | None = None
         self.verified, self.note = False, "input prediction files not available"
         if all(p.is_file() for p in self.input_paths.values()):
-            self._verify(background_size if explain else None, seed)
+            self._verify(background_size if explain and explainable else None, seed)
+            if not explainable:
+                self.note = "no SHAP values: the fused model is isotonic-recalibrated"
 
     def _verify(self, background_size: int | None, seed: int) -> None:
         patient_col, label_col = (
@@ -291,7 +298,7 @@ class FusionModel:
         return out
 
     def info(self) -> dict[str, Any]:
-        lr = self.pipe.named_steps["model"]
+        lr = base_estimator(self.pipe.named_steps["model"])  # the stacker
         return {
             "stage": self.stage,
             "run": self.run.name,
@@ -300,6 +307,8 @@ class FusionModel:
             "coefficients": {
                 f"logit({c})": float(w) for c, w in zip(self.features, lr.coef_[0], strict=True)
             },
+            "calibration": self.calibration,
+            "horizon_years": self.run.artifacts.get("horizon_years"),
             "verified": self.verified,
             "explanations": self.background is not None,
             "note": self.note,

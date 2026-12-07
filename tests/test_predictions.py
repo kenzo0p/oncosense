@@ -141,6 +141,18 @@ def test_latest_predictions_without_files(tmp_path):
         latest_predictions(tmp_path / "missing", "ct")
 
 
+def test_latest_predictions_of_a_named_run(tmp_path):
+    luna = touch(tmp_path / "20261201-090000_clinical_luna25_clinical.csv")
+    touch(tmp_path / "20261203-090000_clinical_baseline_clinical.csv")  # newer, other run
+    touch(tmp_path / "20261204-090000_clinical_luna25_v2_clinical.csv")  # name only starts so
+    touch(tmp_path / "20261205-090000_clinical_luna25_ct.csv")  # same run, other stage
+    assert latest_predictions(tmp_path, "clinical", run_name="clinical_luna25") == luna
+    newer = touch(tmp_path / "20261206-090000_clinical_luna25_clinical.csv")
+    assert latest_predictions(tmp_path, "clinical", run_name="clinical_luna25") == newer
+    with pytest.raises(FileNotFoundError, match="of run 'nodule'"):
+        latest_predictions(tmp_path, "clinical", run_name="nodule")
+
+
 def test_prediction_path_and_dir():
     assert (
         prediction_path("d", "20261203-090000_x", "ct").as_posix() == "d/20261203-090000_x_ct.csv"

@@ -163,17 +163,23 @@ def check_against_split(
         )
 
 
-def latest_predictions(directory: str | Path, stage: str) -> Path:
-    """Newest ``<run folder>_<stage>.csv`` in ``directory`` (by run timestamp, then mtime)."""
+def latest_predictions(directory: str | Path, stage: str, run_name: str | None = None) -> Path:
+    """Newest ``<run folder>_<stage>.csv`` in ``directory`` (by run timestamp, then mtime).
+
+    With ``run_name``, only runs of that name (run folder ``<timestamp>_<run_name>``).
+    """
     suffix = f"_{stage}.csv"
     candidates = [
         p
         for p in Path(directory).glob(f"*{suffix}")
-        if _RUN_STAMP.match(p.name) and len(p.name) > 16 + len(suffix)
+        if _RUN_STAMP.match(p.name)
+        and len(p.name) > 16 + len(suffix)
+        and (run_name is None or p.name[16 : -len(suffix)] == run_name)
     ]
     if not candidates:
+        which = f"{stage} predictions" + (f" of run {run_name!r}" if run_name else "")
         raise FileNotFoundError(
-            f"No {stage} predictions (<run>{suffix}) in {directory}; train that stage first "
+            f"No {which} (<run>{suffix}) in {directory}; train that stage first "
             "or give the file's path in the config"
         )
     return max(candidates, key=lambda p: (p.name[:15], p.stat().st_mtime_ns, p.name))

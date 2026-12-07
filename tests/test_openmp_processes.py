@@ -118,7 +118,7 @@ def test_stage3_fusion_runs_without_torch_or_xgboost():
             "split": {"file": f"{d}/splits.csv", "test_size": 0.25, "val_size": 0.2},
             "cv": {"n_splits": 3},
             "evaluation": {"n_bootstrap": 20},
-            "fusion": {"inputs": {"clinical": "latest", "ct": "latest"}},
+            "fusion": {"horizon_years": 1, "inputs": {"clinical": "latest", "ct": "latest"}},
             "model": {"type": "logistic_regression"},
         })
         assert "torch" not in sys.modules, "Stage 3 must not load torch"

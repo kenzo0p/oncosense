@@ -57,6 +57,7 @@ from lungrisk.common.log import get_logger
 from lungrisk.common.predictions import OOF, PROB_COL, SPLIT_COL, TEST, load_predictions
 from lungrisk.common.tracking import start_run
 from lungrisk.explain.runs import LATEST, StageRun, explanations_dir, resolve_stage_run
+from lungrisk.fusion.calibration import base_estimator, calibration_method
 from lungrisk.fusion.stacking import combine_predictions, prob_column
 
 logger = get_logger(__name__)
@@ -282,11 +283,18 @@ def explain_fusion(
         wide.loc[train_ids, features], int(cfg["explain"]["background_size"]), cfg["seed"]
     )
     groups = {prob_column(s): s for s in inputs}
-    values = explain_pipeline(pipe, background, X, groups=groups)
+    method = "linear SHAP"
+    explained = pipe
+    if calibration_method(pipe) == "isotonic":
+        # A step map is not additive in log-odds: explain the stacker before it. It keeps
+        # the order of the patients' risks, not their size.
+        explained = Pipeline([*pipe[:-1].steps, ("model", base_estimator(pipe[-1]))])
+        method = "linear SHAP of the stacker's log-odds (before isotonic recalibration)"
+    values = explain_pipeline(explained, background, X, groups=groups)
     return ModelExplanation(
         model="fusion",
         run_name=run.name,
-        method="linear SHAP",
+        method=method,
         shap=values,
         features=X.rename(columns=groups),
         labels=test[label_col].to_numpy(),

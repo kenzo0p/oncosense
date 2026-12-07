@@ -381,28 +381,72 @@ metrics and `stage2_runs.csv` to one output folder. Add the new rows of that
 
 ## Stage 3: fusion model
 
-`lungrisk.fusion` combines the two stages per patient by stacking (late fusion): a
-logistic regression on `logit(prob)` of the clinical and the CT prediction.
+`lungrisk.fusion` combines the stages per patient by stacking (late fusion): a logistic
+regression on `logit(prob)` of the clinical risk and the CT score, fitted only on
+patients that have both.
 
-1. Train Stage 1 and Stage 2 on the shared split (Stage 2 with `train.cv_folds`).
-2. `make train-fusion`. `fusion.inputs` in `configs/fusion.yaml` picks each stage's
-   prediction file: `latest` (newest run) or a path to pin one.
+| Config | Clinical input | CT input | Command |
+|---|---|---|---|
+| `configs/fusion_nodules.yaml` | Stage 1 on LUNA25 age and sex (`clinical_luna25`) | nodule model, per-patient max (`nodule_resnet3d`) | `make train-fusion-nodules` |
+| `configs/fusion.yaml` | Stage 1 (`latest`) | whole-scan CT model (`latest`) | `make train-fusion` |
 
-Every stage writes the same per-patient file format (`lungrisk.common.predictions`):
+Full NLST clinical data will replace the LUNA25 fields later (`configs/clinical_nlst.yaml`).
+
+**LUNA25 clinical risk.** Run after `make patches`:
+
+```bash
+make luna25-clinical   # data/processed/luna25_clinical.csv: patient_id, label, age, sex
+make train-clinical CLINICAL_CONFIG=configs/clinical_luna25.yaml
+make train-nodules
+make train-fusion-nodules
+```
+
+The patients and labels come from the nodule patient table, so the clinical and CT inputs
+share both; age is `Age_at_StudyDate` at the patient's first study, sex is `Gender`.
+LUNA25 documents no `Gender` codes: `make luna25-clinical` prints the codes it found;
+map them in `data.values.sex` of `configs/clinical_luna25.yaml` (training stops on any
+unmapped code). Ages outside the NLST range (55-74, Aberle et al. 2010) are dropped.
+
+**Inputs.** Every stage writes the same per-patient file (`lungrisk.common.predictions`):
 `patient_id, split, label, prob`, where `split` is `oof` (a training patient, predicted by
-a model not fitted on them) or `test`. Fusion checks each file against the shared split
-and refuses one made with a different split. It uses the patients present in both files,
-fits only on `oof` rows and evaluates once on `test` rows. Without `train.cv_folds`,
-Stage 2 has `oof` rows only for its validation patients, so fusion fits on few patients
-(it logs a warning).
+a model not fitted on them) or `test`. `fusion.inputs` picks each stage's file: `latest`
+(newest run of that stage), `latest:<run_name>` (newest run with that `run_name`) or a
+path. Fusion checks each file against the shared split and refuses one made with another
+split. It fits only on `oof` rows and evaluates once on `test` rows. The nodule model has
+`oof` rows only for its validation patients, so the nodule fusion fits on those; a
+whole-scan model without `train.cv_folds` has the same limit (fusion logs a warning).
 
-Outputs: `reports/runs/<timestamp>_fusion_baseline/`. `metrics.json` holds AUC + 95% CI
-and Brier for the fusion (`cv_oof`: meta-model CV inside the training patients; `test`)
-and for each input alone on the same patients (`*_clinical_only`, `*_ct_only`), with
-calibration plots for each. `auc_difference` holds the paired bootstrap 95% CI of
-AUC(fusion) - AUC(input); a CI that excludes 0 means fusion differs from that input.
-`artifacts.json` records the input files used and the coefficients. Also
-`models/<run>/fusion.joblib` and `data/processed/predictions/<run>_fusion.csv`
+**Recalibration** (`fusion.calibration`; on in `fusion_nodules.yaml`, off in
+`fusion.yaml`). The `oof` patients are split by patient into stacker-fitting patients
+and held-out validation patients (`val_size`). The stacker is fitted on the first. On
+the validation patients it is recalibrated with Platt scaling and with isotonic
+regression, and the method with the lowest Brier score wins. Isotonic regression always
+has the lowest Brier on the points it was fitted on, so each method is scored
+out-of-fold (`cv_folds`-fold CV over the validation patients); the winner is then
+refitted on all of them.
+
+**Horizons.** The model returns `{years: probability}` (`lungrisk.fusion.horizons.
+FusionRiskModel`; planned NLST outcomes: 1, 3 and 6 years). For now a run fits one horizon,
+the follow-up window of its label, which `fusion.horizon_years` must state. It has no
+default: the LUNA25 `label` (malignant nodule) has no documented window, so training
+stops until it is set.
+
+**Outputs.** `reports/runs/<timestamp>_<run_name>/`:
+
+- `stage3_metrics.csv` (copied to `evaluation.comparison_csv`): clinical only vs CT only
+  vs fused (and fused before recalibration) on the same patients, on the validation and
+  test splits (CV and test without recalibration): AUC with 95% bootstrap CI, Brier,
+  calibration slope and intercept, and AUC(fused) - AUC(input) with its paired bootstrap
+  95% CI. A CI that excludes 0 means fusion differs from that input.
+- `figures/calibration_comparison_<split>.png`: the models' calibration curves overlaid,
+  plus one calibration plot per model and split.
+- `metrics.json`: the same metrics (`cv_oof`: stacker CV in its fitting patients; `val`;
+  `test`; `*_clinical_only`, `*_ct_only`, `*_fusion_uncalibrated`) and `auc_difference`.
+- `artifacts.json`: input files, stacker coefficients, the recalibration choice with each
+  method's cross-validated Brier, `horizon_years` and `horizons`
+  (`FusionRiskModel.load(run_dir)`).
+
+Also `models/<run>/fusion.joblib` and `data/processed/predictions/<run>_fusion.csv`
 (gitignored).
 
 ## Stage 4: explanations
@@ -414,7 +458,9 @@ that was evaluated.
 
 - `make explain-tabular`: SHAP values (in log-odds) for the clinical model (linear SHAP
   for logistic regression, interventional TreeSHAP for XGBoost; a Platt-recalibrated
-  model's values are scaled by its slope) and the fusion model.
+  model's values are scaled by its slope) and the fusion model (if it is isotonic-
+  recalibrated, a step map that is not additive, the values explain the stacker's
+  log-odds before that map).
   The reference is a seeded sample of the run's training patients; the explained
   patients are its test patients. Missing indicators and one-hot columns are summed
   back to their clinical feature. Per patient, `base_value + sum(SHAP) = logit(prob)`
@@ -457,7 +503,8 @@ http://127.0.0.1:8000): it loads no model itself. Another settings file:
   (clinical table, the fusion inputs' prediction files, the CT cache); otherwise it is
   served as `verified: false` (and the tabular models without explanations).
 - Clinical and fusion answers include SHAP values (log-odds) against a seeded sample of
-  the run's training patients, as in Stage 4.
+  the run's training patients, as in Stage 4. An isotonic-recalibrated fusion model is
+  served without them (`/models` says so).
 - Fusion is only served when the clinical and CT runs being served are the ones it was
   trained on; `/health` says which run to set otherwise.
 - The API process never imports torch: the CT model runs in a separate worker process

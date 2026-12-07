@@ -1,0 +1,37 @@
+# Stage 3 on LUNA25: clinical risk (Stage 1 on age and sex, configs/clinical_luna25.yaml)
+# stacked with the CT patient score (Stage 2 nodule model: highest nodule probability).
+#   make luna25-clinical && make train-clinical CLINICAL_CONFIG=configs/clinical_luna25.yaml
+#   make train-nodules
+#   make train-fusion-nodules   # = python -m lungrisk.fusion.train --config configs/fusion_nodules.yaml
+# Only the patients with both inputs out of sample are used: the nodule model's
+# validation patients (training side) and the shared test patients.
+extends: base.yaml # not fusion.yaml: its `inputs` would be merged into these
+run_name: fusion_nodules
+
+fusion:
+  strategy: late # logistic regression on logit(prob) of each input
+  inputs: # latest:<run name> = the newest prediction file of runs with that name
+    clinical: latest:clinical_luna25 # <run>_clinical.csv of `make train-clinical`
+    ctnodule: latest:nodule_resnet3d # <run>_ctnodule.csv of `make train-nodules`
+  # The follow-up window (years) of the LUNA25 `label` (malignant nodule). No documented
+  # window was found: the project owner sets it from the dataset description (CLAUDE.md
+  # rule 4); training stops until then. Output: {horizon_years: probability}.
+  horizon_years: null
+  calibration:
+    # Share of the out-of-sample patients held out (by patient, stratified) to
+    # recalibrate the stacker; the rest fit it. Engineering choice.
+    val_size: 0.5
+    # Compared by cross-validated Brier score on the held-out patients; the lowest is
+    # refitted on all of them. Add `none` to let the uncalibrated stacker compete.
+    methods: [platt, isotonic]
+    cv_folds: 5
+
+cv:
+  n_splits: 5 # stacker CV within its fitting patients (patient-grouped)
+
+model:
+  type: logistic_regression
+  params: {} # passed to sklearn LogisticRegression (random_state comes from seed)
+
+evaluation:
+  comparison_csv: reports/stage3_nodules_metrics.csv # clinical vs CT vs fused (aggregates)

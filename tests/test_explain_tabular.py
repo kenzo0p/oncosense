@@ -179,3 +179,27 @@ def test_recalibrated_model_values_add_up_to_its_log_odds(model_type):
     plain = explain_pipeline(base, fit[cols], test[cols])
     slope = pipe.named_steps["model"].slope_
     np.testing.assert_allclose(shap_values.values, slope * plain.values, rtol=1e-6, atol=1e-9)
+
+
+@pytest.mark.parametrize("method", ["platt", "isotonic"])
+def test_recalibrated_fusion_values_add_up(tmp_path, method):
+    """Platt: SHAP of the recalibrated log-odds. Isotonic (a step map, not additive): SHAP
+    of the stacker's log-odds before it, and the method says so."""
+    import joblib
+
+    from lungrisk.fusion.calibration import base_estimator
+
+    calibration = {"val_size": 0.5, "methods": [method], "cv_folds": 3}
+    cfg, _ = train_tabular_stages(tmp_path, make_clinical_df(), fusion_calibration=calibration)
+    run = resolve_stage_run(cfg, "fusion")
+    exp = explain_fusion(cfg, run)
+    pipe = joblib.load(run.model_path)
+    X = exp.features.rename(columns={"clinical": "prob_clinical", "ct": "prob_ct"})
+    np.testing.assert_allclose(exp.probs, pipe.predict_proba(X)[:, 1])
+    if method == "platt":
+        assert "isotonic" not in exp.method
+        np.testing.assert_allclose(exp.shap.margin, logit(exp.probs), rtol=1e-5, atol=1e-5)
+    else:
+        assert "before isotonic recalibration" in exp.method
+        margin = base_estimator(pipe[-1]).decision_function(pipe[:-1].transform(X))
+        np.testing.assert_allclose(exp.shap.margin, margin, rtol=1e-5, atol=1e-5)

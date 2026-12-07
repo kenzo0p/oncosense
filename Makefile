@@ -8,7 +8,7 @@ CT_WORKERS ?= 1
 CT_INPUT ?= data/raw/luna16
 CT_OUTPUT ?= data/processed/ct_cache
 
-.PHONY: help install lint format test check split synthetic-clinical train-clinical preprocess-ct preprocess-ct-folder patches train-ct train-nodules train-nodules-2d train-fusion explain explain-tabular explain-ct api app clean
+.PHONY: help install lint format test check split synthetic-clinical train-clinical preprocess-ct preprocess-ct-folder patches train-ct train-nodules train-nodules-2d train-fusion train-fusion-nodules luna25-clinical explain explain-tabular explain-ct api app clean
 
 help:
 	@echo "make install  - install package + dev tools into the active Python"
@@ -26,6 +26,8 @@ help:
 	@echo "make train-nodules  - Stage 2: 3D ResNet-18 nodule malignancy on the LUNA25 patches"
 	@echo "make train-nodules-2d - Stage 2: 2D ImageNet ResNet-18 baseline on 3 slices per patch"
 	@echo "make train-fusion   - train + evaluate the Stage 3 fusion model on Stage 1 + 2 predictions"
+	@echo "make luna25-clinical - LUNA25 age / sex table for Stage 1 (CLINICAL_CONFIG=configs/clinical_luna25.yaml)"
+	@echo "make train-fusion-nodules - Stage 3: LUNA25 clinical risk + CT nodule score, recalibrated"
 	@echo "make explain-tabular - Stage 4: SHAP for the clinical and fusion models"
 	@echo "make explain-ct     - Stage 4: Grad-CAM saliency maps for the CT model"
 	@echo "make explain        - both (separate processes: torch and xgboost never mix)"
@@ -85,6 +87,14 @@ train-nodules-2d:
 
 train-fusion:
 	$(PYTHON) -m lungrisk.fusion.train --config configs/fusion.yaml
+
+# LUNA25 clinical fields (age, sex) for Stage 1; then make train-clinical with
+# CLINICAL_CONFIG=configs/clinical_luna25.yaml, and make train-fusion-nodules.
+luna25-clinical:
+	$(PYTHON) -m lungrisk.fusion.luna25 --config configs/clinical_luna25.yaml
+
+train-fusion-nodules:
+	$(PYTHON) -m lungrisk.fusion.train --config configs/fusion_nodules.yaml
 
 explain-tabular:
 	$(PYTHON) -m lungrisk.explain.tabular --config configs/explain.yaml

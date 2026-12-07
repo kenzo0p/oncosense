@@ -1,0 +1,58 @@
+# Stage 1 on the LUNA25 clinical fields (age, sex), for Stage 3 fusion with the CT nodule
+# score (configs/fusion_nodules.yaml). Full NLST clinical data replaces this later
+# (configs/clinical_nlst.yaml).
+#   make luna25-clinical   # writes data.clinical_path (python -m lungrisk.fusion.luna25)
+#   make train-clinical CLINICAL_CONFIG=configs/clinical_luna25.yaml
+# The patients are the LUNA25 patients of `make patches`, already in the shared split.
+extends: base.yaml # not clinical.yaml: its models and schema would be merged into these
+run_name: clinical_luna25
+
+luna25_clinical:
+  patients: data/processed/patches/patients.csv # nodule patient table (labels as Stage 2)
+
+data:
+  source: table
+  clinical_path: data/processed/luna25_clinical.csv # patient_id, label, age, sex (gitignored)
+  columns: {} # already named as in the schema
+  values:
+    # LUNA25 `Gender` codes -> male / female. No data dictionary documents them: fill this
+    # in from the file (`make luna25-clinical` prints the codes); training stops on any
+    # code that is not mapped.
+    sex: {}
+  derive: {}
+
+schema:
+  ranges:
+    # NLST eligibility: aged 55-74 at randomization.
+    # Aberle DR, et al. J Natl Cancer Inst. 2010;102(23):1771-1779. doi:10.1093/jnci/djq434
+    # The age here is at the first LUNA25 scan, which can be later than randomization.
+    age: [55, 74]
+  out_of_range: drop # patients outside it are left out (the count is logged)
+
+features:
+  numeric: [age]
+  categorical: [sex]
+
+preprocess:
+  missing_indicator: true
+
+models: # random_state always comes from `seed`
+  logistic_regression:
+    params: {C: 1.0}
+
+class_weight: null # two features: keep the probabilities on the outcome's own scale
+recalibrate: null
+primary_model: logistic_regression
+
+split:
+  val_size: 0.15 # of all patients, taken from the training patients
+
+cv:
+  n_splits: 5 # out-of-fold clinical risk for every training patient (Stage 3 input)
+
+plcom2012: null # needs smoking history, which LUNA25 does not have
+
+evaluation:
+  n_bootstrap: 1000
+  calibration_bins: 10
+  comparison_csv: reports/stage1_luna25_metrics.csv

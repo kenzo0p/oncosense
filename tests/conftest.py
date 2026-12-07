@@ -242,8 +242,15 @@ def stage1_cfg(root, cohort: pd.DataFrame, *, models=None, **overrides) -> dict:
     return cfg
 
 
-def train_tabular_stages(root, clinical_df: pd.DataFrame, *, model_type="logistic_regression"):
-    """Stage 1 on ``clinical_df``, a synthetic Stage 2 prediction file, then Stage 3.
+def train_tabular_stages(
+    root,
+    clinical_df: pd.DataFrame,
+    *,
+    model_type="logistic_regression",
+    fusion_calibration: dict | None = None,
+):
+    """Stage 1 on ``clinical_df``, a synthetic Stage 2 prediction file, then Stage 3
+    (recalibrated with ``fusion_calibration``, ``fusion.calibration`` of the config).
 
     Returns ``(explain_cfg, results)`` with every output under ``root``.
     """
@@ -299,7 +306,9 @@ def train_tabular_stages(root, clinical_df: pd.DataFrame, *, model_type="logisti
             "run_name": "fusion_test",
             "fusion": {
                 "strategy": "late",
+                "horizon_years": 1,
                 "inputs": {"clinical": str(clinical.predictions_path), "ct": str(ct_path)},
+                "calibration": fusion_calibration,
             },
             "model": {"type": "logistic_regression", "params": {}},
         }
@@ -469,6 +478,7 @@ def train_serving_stages(root, n: int = 60):
             "run_name": "fusion_test",
             "fusion": {
                 "strategy": "late",
+                "horizon_years": 1,
                 "inputs": {
                     "clinical": str(clinical.predictions_path),
                     "ct": str(ct.predictions_path),

@@ -12,6 +12,8 @@ from conftest import write_split
 
 from lungrisk.common.predictions import load_predictions
 from lungrisk.common.splits import PatientLeakageError
+from lungrisk.fusion.calibration import IsotonicCalibrated, calibration_method
+from lungrisk.fusion.horizons import FusionRiskModel
 from lungrisk.fusion.train import main, train_fusion
 
 N = 400
@@ -38,6 +40,10 @@ def stage_file(path, split, ids, labels, signal, rng):
 
 @pytest.fixture
 def setup(tmp_path):
+    return make_setup(tmp_path)
+
+
+def make_setup(tmp_path):
     rng = np.random.default_rng(0)
     ids = np.array([f"F{i:04d}" for i in range(N)])
     labels = (rng.random(N) < 0.3).astype(int)
@@ -60,7 +66,11 @@ def setup(tmp_path):
         "data": {"patient_col": "patient_id", "label_col": "label"},
         "split": {"file": str(split_file), "test_size": 0.25, "stratify": True},
         "evaluation": {"n_bootstrap": 200, "ci_level": 0.95, "calibration_bins": 5},
-        "fusion": {"strategy": "late", "inputs": {"clinical": "latest", "ct": "latest"}},
+        "fusion": {
+            "strategy": "late",
+            "horizon_years": 1,
+            "inputs": {"clinical": "latest", "ct": "latest"},
+        },
         "cv": {"n_splits": 3},
         "model": {"type": "logistic_regression", "params": {}},
     }
@@ -256,3 +266,252 @@ def test_cli(setup, tmp_path, capsys):
     main(["--config", str(path)])
     out = capsys.readouterr().out
     assert "Test: fusion" in out and "95% CI" in out and "fusion - ct" in out
+
+
+# --- recalibration on held-out validation patients, comparison table, horizons ----------
+
+CALIBRATION = {"val_size": 0.5, "methods": ["platt", "isotonic"], "cv_folds": 5}
+
+
+def with_calibration(cfg, **settings):
+    cfg = json.loads(json.dumps(cfg))  # deep copy
+    cfg["fusion"]["calibration"] = {**CALIBRATION, **settings}
+    cfg["evaluation"]["comparison_csv"] = str(
+        Path(cfg["paths"]["reports_dir"]) / "stage3_metrics.csv"
+    )
+    return cfg
+
+
+@pytest.fixture(scope="module")
+def calibrated(tmp_path_factory):
+    """One recalibrated run shared by the read-only checks below."""
+    cfg = with_calibration(make_setup(tmp_path_factory.mktemp("calibrated"))["cfg"])
+    return cfg, train_fusion(cfg)
+
+
+def test_stacker_and_recalibration_use_disjoint_patients(calibrated):
+    _, result = calibrated
+    fit, val, test = result.fit_patients, result.val_patients, result.test_patients
+    assert fit and val
+    assert fit.isdisjoint(val) and fit.isdisjoint(test) and val.isdisjoint(test)
+    assert fit | val == result.train_patients
+    assert abs(len(val) - len(result.train_patients) / 2) <= 1
+
+
+def test_comparison_table_clinical_ct_and_fused(calibrated):
+    cfg, result = calibrated
+    table = result.comparison
+    stages = ["clinical", "ct", "fusion_uncalibrated", "fusion"]
+    assert list(zip(table["split"], table["model"], strict=True)) == [
+        (s, m) for s in ("val", "test") for m in stages
+    ]
+    assert (table["auc_ci_low"] <= table["auc"]).all()
+    assert (table["auc"] <= table["auc_ci_high"]).all()
+    assert table["brier"].between(0, 1).all() and (table["ci_level"] == 0.95).all()
+    assert table.groupby("split")["n"].nunique().eq(1).all()  # same patients per split
+    assert (table.loc[table["split"] == "test", "n"] == len(result.test_patients)).all()
+    assert (table.loc[table["split"] == "val", "n"] == len(result.val_patients)).all()
+
+    has_gain = table["fusion_auc_gain"].notna()
+    assert set(table.loc[has_gain, "model"]) == {"clinical", "ct"}
+    by = table.set_index(["split", "model"])
+    for split in ("val", "test"):
+        for stage in ("clinical", "ct"):
+            gain = by.loc[(split, stage), "fusion_auc_gain"]
+            expected = by.loc[(split, "fusion"), "auc"] - by.loc[(split, stage), "auc"]
+            assert gain == pytest.approx(expected)
+            assert (
+                by.loc[(split, stage), "fusion_auc_gain_ci_low"]
+                <= gain
+                <= by.loc[(split, stage), "fusion_auc_gain_ci_high"]
+            )
+    test_gain = {s: result.test_auc_differences[s].delta for s in ("clinical", "ct")}
+    assert test_gain == pytest.approx(
+        {s: by.loc[("test", s), "fusion_auc_gain"] for s in test_gain}
+    )
+
+    saved = pd.read_csv(result.run_dir / "stage3_metrics.csv")
+    assert list(saved.columns) == list(table.columns)
+    pd.testing.assert_frame_equal(saved, table, check_exact=False, rtol=1e-5)
+    copy = Path(cfg["evaluation"]["comparison_csv"])
+    assert copy.read_bytes() == (result.run_dir / "stage3_metrics.csv").read_bytes()
+    for split in ("val", "test"):
+        png = result.run_dir / "figures" / f"calibration_comparison_{split}.png"
+        assert png.read_bytes()[:4] == b"\x89PNG"
+
+
+def test_metrics_json_matches_the_table(calibrated):
+    _, result = calibrated
+    metrics = json.loads((result.run_dir / "metrics.json").read_text())
+    keys = {
+        ("val", "fusion"): "val",
+        ("val", "fusion_uncalibrated"): "val_fusion_uncalibrated",
+        ("val", "clinical"): "val_clinical_only",
+        ("test", "fusion"): "test",
+        ("test", "fusion_uncalibrated"): "test_fusion_uncalibrated",
+        ("test", "ct"): "test_ct_only",
+    }
+    by = result.comparison.set_index(["split", "model"])
+    for (split, model), key in keys.items():
+        assert metrics[key]["auc"] == pytest.approx(by.loc[(split, model), "auc"])
+        assert metrics[key]["brier"] == pytest.approx(by.loc[(split, model), "brier"])
+        assert (result.run_dir / "figures" / f"calibration_{key}.png").exists()
+    assert set(metrics["auc_difference"]) == {"cv_oof", "val", "test"}
+    assert metrics["cv_oof"]["n"] == len(result.fit_patients)  # stacker CV: fitting patients
+    assert result.val_metrics.auc == pytest.approx(metrics["val"]["auc"])
+
+
+def test_recalibration_choice_model_and_predictions(calibrated):
+    _, result = calibrated
+    artifacts = json.loads((result.run_dir / "artifacts.json").read_text())
+    choice = artifacts["calibration"]
+    assert choice == result.calibration.to_dict()
+    assert set(choice["cv_brier"]) == {"platt", "isotonic"}
+    assert choice["cv_brier"][choice["method"]] == min(choice["cv_brier"].values())
+    assert artifacts["n_fit_patients"] == len(result.fit_patients)
+    assert artifacts["n_val_patients"] == len(result.val_patients)
+
+    model = joblib.load(result.model_path)
+    assert calibration_method(model) == choice["method"]
+    assert set(artifacts["coefficients"]) == {"logit(prob_clinical)", "logit(prob_ct)"}
+
+    preds = load_predictions(result.predictions_path, patient_col="patient_id", label_col="label")
+    oof = preds[preds.split == "oof"].set_index("patient_id")
+    assert set(oof.index) == result.fit_patients | result.val_patients
+    # Validation patients get the recalibration CV's out-of-fold probabilities.
+    val_ids = sorted(result.val_patients)
+    metrics = json.loads((result.run_dir / "metrics.json").read_text())
+    assert brier(oof.loc[val_ids]) == pytest.approx(metrics["val"]["brier"])
+
+    # The saved (recalibrated) model reproduces the saved test predictions.
+    test = preds[preds.split == "test"].set_index("patient_id")
+    X = input_frame(result, test.index)
+    np.testing.assert_allclose(model.predict_proba(X)[:, 1], test["prob"], rtol=1e-6)
+    np.testing.assert_allclose(result.risk_model.predict_proba(X)[1], test["prob"], rtol=1e-6)
+
+
+def brier(frame):
+    return float(np.mean((frame["prob"] - frame["label"]) ** 2))
+
+
+def input_frame(result, ids):
+    frames = {
+        s: load_predictions(p, patient_col="patient_id", label_col="label").set_index("patient_id")[
+            "prob"
+        ]
+        for s, p in result.input_paths.items()
+    }
+    return pd.DataFrame({f"prob_{s}": f.reindex(ids) for s, f in frames.items()})
+
+
+def test_horizon_interface(calibrated):
+    _, result = calibrated
+    artifacts = json.loads((result.run_dir / "artifacts.json").read_text())
+    assert artifacts["horizon_years"] == result.horizon_years == 1
+    assert artifacts["horizons"] == {"1": str(result.model_path)}
+    loaded = FusionRiskModel.load(result.run_dir)
+    assert loaded.horizons == [1] and loaded.stages == ["clinical", "ct"]
+    probabilities = {"clinical": 0.3, "ct": 0.8}
+    out = loaded.predict_one(probabilities)
+    assert out == pytest.approx(result.risk_model.predict_one(probabilities))
+    X = pd.DataFrame([{"prob_clinical": 0.3, "prob_ct": 0.8}])
+    assert out[1] == pytest.approx(joblib.load(result.model_path).predict_proba(X)[0, 1])
+
+
+def test_isotonic_only_run(setup):
+    cfg = with_calibration(setup["cfg"], methods=["isotonic"])
+    result = train_fusion(cfg)
+    assert result.calibration.method == "isotonic"
+    model = joblib.load(result.model_path)
+    assert isinstance(model[-1], IsotonicCalibrated)
+    preds = load_predictions(result.predictions_path, patient_col="patient_id", label_col="label")
+    assert preds["prob"].between(0, 1).all()
+
+
+def test_uncalibrated_run_tables_cv_and_test(setup):
+    result = train_fusion(setup["cfg"])
+    assert result.calibration is None and result.val_metrics is None
+    assert result.fit_patients == result.train_patients and result.val_patients == set()
+    table = result.comparison
+    assert set(table["split"]) == {"cv_oof", "test"}
+    assert set(table["model"]) == {"clinical", "ct", "fusion"}  # no uncalibrated row
+    artifacts = json.loads((result.run_dir / "artifacts.json").read_text())
+    assert artifacts["calibration"] is None and artifacts["n_val_patients"] == 0
+    assert calibration_method(joblib.load(result.model_path)) == "none"
+    for split in ("cv_oof", "test"):
+        assert (result.run_dir / "figures" / f"calibration_comparison_{split}.png").exists()
+
+
+def test_calibrated_run_has_no_patient_ids_in_reports(calibrated):
+    cfg, result = calibrated
+    files = [*result.run_dir.glob("*.json"), *result.run_dir.glob("*.csv")]
+    files += [result.run_dir / "run.log", result.run_dir / "config.yaml"]
+    files.append(Path(cfg["evaluation"]["comparison_csv"]))
+    assert "F0" not in "".join(p.read_text() for p in files)
+
+
+def test_calibrated_same_seed_same_results(setup):
+    cfg = with_calibration(setup["cfg"])
+    a, b = train_fusion(cfg), train_fusion(cfg)
+    assert a.calibration.to_dict() == b.calibration.to_dict()
+    pd.testing.assert_frame_equal(a.comparison, b.comparison)
+    assert a.val_patients == b.val_patients
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        (lambda c: c["fusion"].update(horizon_years=None), "horizon_years"),
+        (lambda c: c["fusion"].update(horizon_years=0.5), "whole number"),
+        (lambda c: c["fusion"]["calibration"].update(val_size=0), "val_size"),
+        (lambda c: c["fusion"]["calibration"].update(val_size=1.5), "val_size"),
+        (lambda c: c["fusion"]["calibration"].update(methods=["beta"]), "methods"),
+        (lambda c: c["fusion"]["calibration"].update(methods=[]), "methods"),
+        (lambda c: c["fusion"]["calibration"].update(cv_folds=1), "cv_folds"),
+        (lambda c: c["fusion"]["calibration"].update(cv_folds=200), "cv_folds=200"),
+        (lambda c: c["fusion"]["calibration"].update(val_size=0.01), "of each class"),
+    ],
+)
+def test_calibration_config_errors_before_a_run_starts(setup, change, match):
+    cfg = with_calibration(setup["cfg"])
+    change(cfg)
+    with pytest.raises(ValueError, match=match):
+        train_fusion(cfg)
+    assert runs(cfg) == []
+
+
+def test_latest_of_a_named_run(setup):
+    cfg, pred_dir = setup["cfg"], Path(setup["cfg"]["paths"]["predictions_dir"])
+    newer = stage_file(
+        pred_dir / "20261205-100000_other_clinical.csv",
+        setup["split"],
+        setup["ids"],
+        setup["labels"],
+        0.0,
+        np.random.default_rng(9),
+    )
+    named = {
+        **cfg,
+        "fusion": {**cfg["fusion"], "inputs": {"clinical": "latest:clin", "ct": "latest"}},
+    }
+    assert train_fusion(named).input_paths["clinical"].name == "20261201-100000_clin_clinical.csv"
+    assert train_fusion(cfg).input_paths["clinical"] == newer
+
+    for spec, error, match in (
+        ("latest:", ValueError, "name the run"),
+        ("latest:nope", FileNotFoundError, "of run 'nope'"),
+    ):
+        bad = {**cfg, "fusion": {**cfg["fusion"], "inputs": {"clinical": spec, "ct": "latest"}}}
+        before = len(runs(cfg))
+        with pytest.raises(error, match=match):
+            train_fusion(bad)
+        assert len(runs(cfg)) == before
+
+
+def test_cli_prints_the_table_and_the_choice(setup, tmp_path, capsys):
+    path = tmp_path / "fusion_cal.yaml"
+    path.write_text(yaml.safe_dump(with_calibration(setup["cfg"])))
+    main(["--config", str(path)])
+    out = capsys.readouterr().out
+    assert "fusion_uncalibrated" in out and "Recalibration:" in out
+    assert "Horizon: 1 year(s)" in out
