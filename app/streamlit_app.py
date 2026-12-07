@@ -67,8 +67,8 @@ def show_result(stage: str) -> None:
         st.bar_chart(values, horizontal=True)
         st.caption(
             "Relative to the average over a sample of training patients: positive values "
-            "raised this estimate, negative values lowered it. They describe the model, "
-            "not causes in a patient."
+            "are associated with higher predicted risk, negative values with lower "
+            "predicted risk. They describe the model, not the patient's biology."
         )
 
 

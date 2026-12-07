@@ -311,4 +311,4 @@ def test_cli(ct_run, tmp_path, capsys):
     path.write_text(yaml.safe_dump(cfg))
     main(["--config", str(path)])
     out = capsys.readouterr().out
-    assert "Grad-CAM grid: 4x4x4" in out and "not a diagnosis" in out
+    assert "Grad-CAM grid: 4x4x4" in out and "associated with higher predicted risk" in out

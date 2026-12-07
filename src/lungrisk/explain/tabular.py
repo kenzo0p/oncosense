@@ -13,30 +13,42 @@ per feature. Here they are in log-odds, the models' raw output, and add up exact
 * Logistic regression (clinical baseline, fusion): linear SHAP with independent
   features (``shap.LinearExplainer``), i.e. ``coef_j * (x_j - mean(x_j))`` on the model's
   preprocessed inputs.
-* XGBoost (clinical): interventional TreeSHAP (Lundberg SM, Erion G, Chen H, et al. From
-  local explanations to global understanding with explainable AI for trees. Nat Mach
-  Intell. 2020;2:56-67. doi:10.1038/s42256-019-0138-9).
+* XGBoost (clinical): ``shap.TreeExplainer``, interventional TreeSHAP (Lundberg SM, Erion
+  G, Chen H, et al. From local explanations to global understanding with explainable AI
+  for trees. Nat Mach Intell. 2020;2:56-67. doi:10.1038/s42256-019-0138-9).
 
 Protocol: the explained run is ``explain.<model>_run`` (``latest`` or a run folder name).
-The background is up to ``explain.background_size`` of that run's *training* patients
-(seeded sample); the explained patients are its test patients. The reloaded model must
-reproduce the run's saved test probabilities, else the run is refused (the data or model
-changed since). Derived columns (missing indicators, one-hot categories) are summed back
-to their clinical feature, which SHAP's additivity allows.
+For Stage 1, ``explain.clinical_model`` picks which of the run's saved models: ``primary``
+(the one Stage 3 and the API use) or a model name, e.g. ``xgboost`` for TreeSHAP when the
+primary model is the logistic regression. The background is up to
+``explain.background_size`` of that run's *training* patients (seeded sample); the
+explained patients are its test patients. The reloaded model must reproduce the run's
+saved test results (the primary model: each saved test probability; another model: its
+test AUC and Brier score in the run's ``metrics.json``), else the run is refused (the
+data or model changed since). Derived columns (missing indicators, one-hot categories)
+are summed back to their clinical feature, which SHAP's additivity allows.
 
-SHAP values describe the model, not biology: a large value means the model relies on
-the feature, not that the feature causes cancer.
+SHAP values describe the model, not biology: a positive value means the feature, at this
+patient's value, is associated with higher predicted risk in this model (see
+``lungrisk.explain.wording``; every output uses that wording).
+
+Figures: per model, a global summary (beeswarm: one dot per test patient and feature) and,
+for up to ``explain.waterfall_max_patients`` test patients, a waterfall plot: from the
+reference patients' average log-odds, each feature's contribution, to the patient's
+log-odds.
 
 Writes ``importance.json`` (mean |SHAP| per feature, aggregate only) and
 ``figures/importance_<model>.png`` to ``reports/runs/<run>/``. Per-patient SHAP values
-(``<model>_shap.csv``) and summary plots go to ``data/processed/explanations/<run>/``
-(gitignored; never reports/). Tabular only: must not import torch (see CLAUDE.md).
-Tests in ``tests/test_explain.py`` and ``tests/test_explain_tabular.py``.
+(``<model>_shap.csv``), summary plots and waterfalls (``waterfalls/<model>_<i>.png``) go
+to ``data/processed/explanations/<run>/`` (gitignored; never reports/). Tabular only:
+must not import torch (see CLAUDE.md). Tests in ``tests/test_explain.py`` and
+``tests/test_explain_tabular.py``.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -47,6 +59,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.figure import Figure
 from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import brier_score_loss, roc_auc_score
 from sklearn.pipeline import Pipeline
 
 from lungrisk.clinical.data import load_source_table, prepare_clinical_frame
@@ -57,6 +70,7 @@ from lungrisk.common.log import get_logger
 from lungrisk.common.predictions import OOF, PROB_COL, SPLIT_COL, TEST, load_predictions
 from lungrisk.common.tracking import start_run
 from lungrisk.explain.runs import LATEST, StageRun, explanations_dir, resolve_stage_run
+from lungrisk.explain.wording import DISCLAIMER, HIGHER, LOWER, SHAP_INTERPRETATION
 from lungrisk.fusion.calibration import base_estimator, calibration_method
 from lungrisk.fusion.stacking import combine_predictions, prob_column
 
@@ -64,6 +78,10 @@ logger = get_logger(__name__)
 
 MODELS = ("clinical", "fusion")
 BASE_VALUE_COL = "base_value"
+PRIMARY = "primary"  # explain.clinical_model: the run's primary model
+WATERFALL_COL = "waterfall_path"
+DEFAULT_WATERFALLS = 20  # explain.waterfall_max_patients when unset
+METRIC_TOLERANCE = 1e-6  # test AUC / Brier of a reloaded non-primary Stage 1 model
 
 
 @dataclass
@@ -84,6 +102,7 @@ class ModelExplanation:
     probs: np.ndarray
     # Kept in memory only (for checks): the training patients used as the SHAP reference.
     background_patients: set[Any] = field(repr=False)
+    model_name: str = ""  # the explained estimator, e.g. "xgboost" (Stage 1)
 
     @property
     def n_background(self) -> int:
@@ -204,6 +223,42 @@ def check_reproduces(run: StageRun, probs: np.ndarray, saved: np.ndarray) -> Non
         )
 
 
+def check_reproduces_metrics(
+    run: StageRun, model_name: str, y_true: np.ndarray, probs: np.ndarray
+) -> None:
+    """A Stage 1 model other than the primary one has no saved per-patient probabilities:
+    its test AUC and Brier score must match those in the run's ``metrics.json``."""
+    path = run.run_dir / "metrics.json"
+    metrics = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    saved = metrics.get(f"test_{model_name}")
+    if not saved:
+        raise ValueError(f"Run {run.name!r} has no test metrics for model {model_name!r}")
+    now = {"auc": roc_auc_score(y_true, probs), "brier": brier_score_loss(y_true, probs)}
+    worst = max(abs(now[k] - float(saved[k])) for k in now)
+    if worst > METRIC_TOLERANCE:
+        raise ValueError(
+            f"Model {model_name!r} of run {run.name!r} does not reproduce its saved test AUC "
+            f"and Brier score (max difference {worst:.2g}): its data or model changed since"
+        )
+
+
+def clinical_model_choice(run: StageRun, name: str | None) -> tuple[str, Path, bool]:
+    """``(model name, model file, is the primary model)`` for ``explain.clinical_model``."""
+    primary = str(run.artifacts.get("primary_model") or run.artifacts.get("model_type") or "")
+    if name in (None, PRIMARY) or name == primary:
+        return primary or PRIMARY, run.model_path, True
+    paths = run.artifacts.get("model_paths") or {}
+    if name not in paths:
+        raise ValueError(
+            f"Stage 1 run {run.name!r} has no saved model {name!r} (saved: {sorted(paths)}); "
+            f"set explain.clinical_model to '{PRIMARY}' or one of those"
+        )
+    path = Path(paths[name])
+    if not path.is_file():
+        raise FileNotFoundError(f"Stage 1 run {run.name!r}: model file {path} not found")
+    return str(name), path, False
+
+
 def _split_ids(run: StageRun, patient_col: str) -> tuple[pd.Series, pd.DataFrame]:
     preds = run.predictions
     return preds.loc[preds[SPLIT_COL] == OOF, patient_col], preds[preds[SPLIT_COL] == TEST]
@@ -212,8 +267,12 @@ def _split_ids(run: StageRun, patient_col: str) -> tuple[pd.Series, pd.DataFrame
 def explain_clinical(
     cfg: dict[str, Any], run: StageRun, df: pd.DataFrame | None = None
 ) -> ModelExplanation:
-    """SHAP for a Stage 1 run, on the clinical table prepared with that run's settings."""
+    """SHAP for a Stage 1 run (its ``explain.clinical_model``), on the clinical table
+    prepared with that run's settings."""
     patient_col, label_col = cfg["data"]["patient_col"], cfg["data"]["label_col"]
+    model_name, model_path, is_primary = clinical_model_choice(
+        run, (cfg.get("explain") or {}).get("clinical_model", PRIMARY)
+    )
     scfg, feats = run.config, run.config["features"]
     numeric, categorical = list(feats.get("numeric") or []), list(feats.get("categorical") or [])
     feature_cols = numeric + categorical
@@ -234,26 +293,34 @@ def explain_clinical(
     if not (frame.loc[test[patient_col], label_col].to_numpy() == test[label_col].to_numpy()).all():
         raise ValueError(f"Labels in the clinical table differ from run {run.name!r}")
 
-    pipe = joblib.load(run.model_path)
+    pipe = joblib.load(model_path)
     X = frame.loc[test[patient_col], feature_cols]
     probs = pipe.predict_proba(X)[:, 1]
-    check_reproduces(run, probs, test[PROB_COL].to_numpy())
+    if is_primary:
+        check_reproduces(run, probs, test[PROB_COL].to_numpy())
+    else:
+        check_reproduces_metrics(run, model_name, test[label_col].to_numpy(), probs)
     background = sample_background(
         frame.loc[train_ids, feature_cols], int(cfg["explain"]["background_size"]), cfg["seed"]
     )
     values = explain_pipeline(
         pipe, background, X, groups=feature_groups(pipe.named_steps["preprocess"])
     )
-    model_type = type(pipe[-1]).__name__
+    model_type = type(base_estimator(pipe[-1])).__name__
     return ModelExplanation(
         model="clinical",
         run_name=run.name,
-        method="TreeSHAP (interventional)" if model_type == "XGBClassifier" else "linear SHAP",
+        method=(
+            "TreeSHAP (shap.TreeExplainer, interventional)"
+            if model_type == "XGBClassifier"
+            else "linear SHAP"
+        ),
         shap=values,
         features=X,
         labels=test[label_col].to_numpy(),
         probs=probs,
         background_patients=set(background.index),
+        model_name=model_name,
     )
 
 
@@ -300,6 +367,7 @@ def explain_fusion(
         labels=test[label_col].to_numpy(),
         probs=probs,
         background_patients=set(background.index),
+        model_name="logistic stacker",
     )
 
 
@@ -349,7 +417,7 @@ def plot_shap_summary(
         ax.scatter(x, y + rng.uniform(-0.25, 0.25, size=len(x)), s=8, alpha=0.7, **kwargs)
     ax.axvline(0, color="black", linewidth=0.5)
     ax.set_yticks(range(len(order)), [str(n) for n in order])
-    ax.set_xlabel("SHAP value (log-odds); right = higher predicted risk")
+    ax.set_xlabel(f"SHAP value (log-odds); right = {HIGHER}")
     ax.set_title(title)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -357,7 +425,128 @@ def plot_shap_summary(
     return path
 
 
+def format_feature_value(value: Any) -> str:
+    """A patient's input value for a plot label (``missing`` for NaN)."""
+    if value is None or (isinstance(value, float | np.floating) and np.isnan(value)):
+        return "missing"
+    if isinstance(value, float | np.floating):
+        return f"{float(value):.3g}"
+    return str(value)
+
+
+def waterfall_steps(
+    values: pd.Series,
+    base_value: float,
+    *,
+    feature_values: pd.Series | None = None,
+    max_display: int = 10,
+) -> pd.DataFrame:
+    """The bars of one patient's waterfall, bottom to top: ``label, value, start, end``.
+
+    The largest |SHAP| features are shown one by one (largest at the top); the rest are
+    summed into one ``N other features`` bar at the bottom. The first bar starts at
+    ``base_value``; the last ends at ``base_value + sum(values)`` (the patient's log-odds).
+    Inputs are not modified.
+    """
+    if values.empty:
+        raise ValueError("No SHAP values to plot")
+    if values.isna().any() or not np.isfinite(base_value):
+        raise ValueError("SHAP values and the base value must be finite")
+    if int(max_display) < 1:
+        raise ValueError("max_display must be >= 1")
+    order = values.abs().sort_values(ascending=False, kind="stable").index
+    shown, rest = list(order[: int(max_display)]), list(order[int(max_display) :])
+
+    def label(name: Any) -> str:
+        if feature_values is None or name not in feature_values.index:
+            return str(name)
+        return f"{name} = {format_feature_value(feature_values[name])}"
+
+    bars = [(label(n), float(values[n])) for n in reversed(shown)]  # smallest at the bottom
+    if rest:
+        bars.insert(0, (f"{len(rest)} other features", float(values[rest].sum())))
+    ends = float(base_value) + np.cumsum([v for _, v in bars])
+    starts = np.concatenate([[float(base_value)], ends[:-1]])
+    return pd.DataFrame(
+        {"label": [b[0] for b in bars], "value": [b[1] for b in bars], "start": starts, "end": ends}
+    )
+
+
+def plot_waterfall(
+    values: pd.Series,
+    base_value: float,
+    path: str | Path,
+    *,
+    title: str,
+    feature_values: pd.Series | None = None,
+    max_display: int = 10,
+    note: str | None = None,
+) -> Path:
+    """One patient's SHAP waterfall (per-patient: never save to reports/).
+
+    Red bars are features whose value is associated with higher predicted risk for this
+    patient, blue ones with lower; they add up from the reference average (bottom) to the
+    patient's log-odds (top)."""
+    from matplotlib.patches import Patch
+
+    steps = waterfall_steps(
+        values, base_value, feature_values=feature_values, max_display=max_display
+    )
+    output = float(steps["end"].iloc[-1])
+    fig = Figure(figsize=(7.5, 0.45 * len(steps) + 2.4), layout="constrained")
+    ax = fig.subplots()
+    colors = np.where(steps["value"] >= 0, "#d62728", "#1f77b4")
+    y = np.arange(len(steps))
+    ax.barh(y, steps["value"], left=steps["start"], color=colors, height=0.6)
+    edges = steps[["start", "end"]].to_numpy()
+    lo, hi = float(min(edges.min(), base_value)), float(max(edges.max(), base_value))
+    span = max(hi - lo, 1e-6)
+    ax.set_xlim(lo - 0.18 * span, hi + 0.18 * span)  # room for the value labels
+    for yi, (v, end) in enumerate(zip(steps["value"], steps["end"], strict=True)):
+        ax.text(
+            end + (0.01 if v >= 0 else -0.01) * span,
+            yi,
+            f"{v:+.3f}",
+            va="center",
+            ha="left" if v >= 0 else "right",
+            fontsize="small",
+        )
+    ax.axvline(base_value, color="grey", linestyle="--", linewidth=0.8)
+    ax.axvline(output, color="black", linewidth=0.8)
+    ax.set_yticks(y, steps["label"])
+    ax.set_xlabel(
+        "Log-odds of predicted risk\n"
+        f"reference average {base_value:.2f} (dashed) -> this patient {output:.2f} (solid): "
+        f"predicted risk {1 / (1 + np.exp(-output)):.1%}",
+        fontsize="small",
+    )
+    ax.legend(
+        handles=[Patch(color="#d62728", label=HIGHER), Patch(color="#1f77b4", label=LOWER)],
+        loc="lower right",
+        fontsize="small",
+    )
+    ax.set_title(title)
+    if note:
+        fig.supxlabel(note, fontsize="small")
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=150)
+    return path
+
+
 # --- run -----------------------------------------------------------------------------
+
+
+def waterfall_count(cfg: dict[str, Any]) -> int | None:
+    """``explain.waterfall_max_patients``: how many test patients get a waterfall plot
+    (``None``: all; 0: none)."""
+    ecfg = cfg.get("explain") or {}
+    n = ecfg.get("waterfall_max_patients", DEFAULT_WATERFALLS)
+    if n is None:
+        return None
+    if isinstance(n, bool) or not isinstance(n, int) or n < 0:
+        raise ValueError("explain.waterfall_max_patients must be a whole number >= 0 or null")
+    return n
 
 
 def _models(cfg: dict[str, Any]) -> list[str]:
@@ -375,6 +564,7 @@ def explain_tabular(
     patient_col, label_col = cfg["data"]["patient_col"], cfg["data"]["label_col"]
     ecfg = cfg["explain"]
     models = _models(cfg)
+    n_waterfalls = waterfall_count(cfg)
     out_root = explanations_dir(cfg)
     # Everything that can refuse a run happens before start_run (no empty run folder).
     runs = {m: resolve_stage_run(cfg, m, ecfg.get(f"{m}_run", LATEST)) for m in models}
@@ -387,11 +577,13 @@ def explain_tabular(
         for m, exp in explanations.items():
             imp = global_importance(exp.shap.values)
             importance[m] = imp
-            title = f"{m} model ({exp.run_name})"
+            title = f"{m} model ({exp.model_name}, {exp.run_name})"
             plot_importance(imp, run.figures_dir / f"importance_{m}.png", title=title)
             summary[m] = {
                 "explained_run": exp.run_name,
+                "model_name": exp.model_name,
                 "method": exp.method,
+                "interpretation": SHAP_INTERPRETATION,
                 "output": "log-odds",
                 "base_value": exp.shap.base_value,
                 "n_explained_patients": len(exp.shap.values),
@@ -417,15 +609,32 @@ def explain_tabular(
                 [per_patient, exp.shap.values.reset_index(drop=True).add_prefix("shap_")], axis=1
             )
             out_dir.mkdir(parents=True, exist_ok=True)
-            shap_paths[m] = out_dir / f"{m}_shap.csv"
-            per_patient.to_csv(shap_paths[m], index=False)
             plot_shap_summary(
                 exp.shap.values,
                 exp.features,
                 out_dir / f"{m}_shap_summary.png",
-                title=title,
+                title=f"SHAP summary: {title}",
                 seed=cfg["seed"],
             )
+            # Waterfalls for the first test patients (file names carry no patient ID).
+            n_plots = (
+                len(per_patient) if n_waterfalls is None else min(n_waterfalls, len(per_patient))
+            )
+            per_patient[WATERFALL_COL] = ""
+            for i in range(n_plots):
+                per_patient.loc[i, WATERFALL_COL] = str(
+                    plot_waterfall(
+                        exp.shap.values.iloc[i],
+                        exp.shap.base_value,
+                        out_dir / "waterfalls" / f"{m}_{i:04d}.png",
+                        title=f"{m} model ({exp.model_name}): test patient {i + 1}",
+                        feature_values=exp.features.iloc[i],
+                        note=exp.method if "before" in exp.method else None,
+                    )
+                )
+            summary[m]["n_waterfall_plots"] = n_plots
+            shap_paths[m] = out_dir / f"{m}_shap.csv"
+            per_patient.to_csv(shap_paths[m], index=False)
         run.save_metrics(summary, filename="importance.json")
         run.save_metrics(
             {
@@ -454,7 +663,7 @@ def main(argv: list[str] | None = None) -> None:
         for feature, value in imp.items():
             print(f"  {feature:30s} {value:.4f}")
     print(f"Run folder: {result.run_dir}")
-    print("Research prototype: explanations describe the model, not clinical causes.")
+    print(f"{DISCLAIMER} {SHAP_INTERPRETATION}")
 
 
 if __name__ == "__main__":

@@ -8,10 +8,18 @@ explain:
   clinical_run: latest
   fusion_run: latest
   ct_run: latest
+  nodule_run: latest # make train-nodules (3D model)
 
   # SHAP (make explain-tabular; tabular process, no torch)
   tabular_models: [clinical, fusion] # drop one if that stage has not been trained
   background_size: 200 # training patients (seeded sample) used as the SHAP reference
+  # Which saved Stage 1 model to explain: primary (the one Stage 3 and the API use) or a
+  # model name of the run. xgboost: TreeSHAP (shap.TreeExplainer), also when the primary
+  # model is the logistic regression (a run without an xgboost model is refused).
+  clinical_model: xgboost
+  # Per-patient waterfall plots for the first N test patients of each model (null: all;
+  # 0: none). In explanations_dir, never reports/.
+  waterfall_max_patients: 20
 
   # Grad-CAM (make explain-ct; torch process, no xgboost / shap)
   ct:
@@ -27,3 +35,19 @@ explain:
     # learned (Adebayo et al., Sanity Checks for Saliency Maps, NeurIPS 2018).
     sanity_check: true
     save_overlays: true # PNG with 3 slices per patient (in explanations_dir; gitignored)
+
+  # Grad-CAM for the 3D nodule model (make explain-nodules; torch process)
+  nodule:
+    # The last convolutional block of the MONAI 3D ResNet-18: a 3x3x3 grid for the 48^3
+    # patches, upsampled over the patch (layer3: 6x6x6, finer but less class-specific).
+    target_layer: layer4
+    max_patches: null # null = every test patch of the explained run
+    batch_size: 8
+    device: auto # auto | cpu | cuda | mps
+    # Model randomisation (Adebayo et al., NeurIPS 2018): the same Grad-CAM with every
+    # weight re-initialised. A patch's heatmap counts as changed if the Spearman
+    # correlation of the two maps is below sanity_max_spearman. 0.5 is a project choice
+    # (the paper gives no cut-off); the check passes if most heatmaps changed.
+    sanity_check: true
+    sanity_max_spearman: 0.5
+    save_figures: true # trained and randomised-weights figure per patch (explanations_dir)

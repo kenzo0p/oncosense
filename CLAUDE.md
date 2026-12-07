@@ -66,7 +66,8 @@ make luna25-clinical  # LUNA25 age/sex table for Stage 1 (configs/clinical_luna2
 make train-fusion    # Stage 3: stack Stage 1 + 2 predictions, writes reports/runs/...
 make train-fusion-nodules  # Stage 3 on LUNA25 clinical risk + nodule score, recalibrated
                      # (needs fusion.horizon_years; writes reports/stage3_nodules_metrics.csv)
-make explain         # Stage 4: SHAP (clinical, fusion) + Grad-CAM (CT), two processes
+make explain         # Stage 4: SHAP (clinical, fusion) + Grad-CAM (CT, nodules), 3 processes
+make explain-nodules # Grad-CAM for the 3D nodule model + randomised-weights check
 make api       # uvicorn api.main:app --reload (serves configs/serving.yaml runs)
 make app       # streamlit run app/streamlit_app.py (client of the API)
 ```
@@ -89,8 +90,9 @@ The Makefile uses `.venv/bin/python` when it exists. Python 3.11 only.
 - **Never use torch and xgboost in the same process.** On macOS they load two different
   OpenMP runtimes and whichever runs second segfaults. Tabular code (clinical, fusion on
   saved CT scores, SHAP in `explain/tabular.py`) must not import torch; CT code (including
-  Grad-CAM in `explain/saliency.py`) must not import xgboost or shap; hand results between
-  them through files (e.g. `data/processed/predictions/`). The API process is tabular:
+  Grad-CAM in `explain/saliency.py` and `explain/nodules.py`) must not import xgboost or
+  shap; hand results between them through files (e.g. `data/processed/predictions/`).
+  The API process is tabular:
   the CT model is served from a spawned worker (`serving/ct_service.py` starts
   `serving/ct_worker.py`); never import `ct_worker` or `lungrisk.ct.data` in the API.
   `tests/test_openmp_processes.py` enforces this.
@@ -99,3 +101,5 @@ The Makefile uses `.venv/bin/python` when it exists. Python 3.11 only.
   values, uploaded scans or upload file names.
 - Per-patient explanations (SHAP values, saliency maps, overlays of scans) go to
   `paths.explanations_dir` (gitignored), never `reports/`; reports hold aggregates only.
+  Explanation text says "associated with higher predicted risk", never "causes"
+  (`lungrisk.explain.wording`).

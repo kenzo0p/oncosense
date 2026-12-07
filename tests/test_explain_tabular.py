@@ -102,7 +102,8 @@ def test_xgboost_clinical_model(tmp_path, clinical_df):
     result = explain_tabular(cfg)
     summary = json.loads((result.run_dir / "importance.json").read_text())
     assert set(summary) == {"clinical"}
-    assert summary["clinical"]["method"] == "TreeSHAP (interventional)"
+    assert summary["clinical"]["method"] == "TreeSHAP (shap.TreeExplainer, interventional)"
+    assert summary["clinical"]["model_name"] == "xgboost"
     table = pd.read_csv(result.shap_paths["clinical"])
     shap_cols = [c for c in table.columns if c.startswith("shap_")]
     total = table["base_value"] + table[shap_cols].sum(axis=1)
@@ -146,7 +147,7 @@ def test_cli(trained, tmp_path, capsys):
     path.write_text(yaml.safe_dump(cfg))
     main(["--config", str(path)])
     out = capsys.readouterr().out
-    assert "num_signal" in out and "mean |SHAP|" in out and "not clinical causes" in out
+    assert "num_signal" in out and "mean |SHAP|" in out and "not for clinical use" in out
 
 
 @pytest.mark.parametrize("model_type", ["logistic_regression", "xgboost"])
@@ -203,3 +204,147 @@ def test_recalibrated_fusion_values_add_up(tmp_path, method):
         assert "before isotonic recalibration" in exp.method
         margin = base_estimator(pipe[-1]).decision_function(pipe[:-1].transform(X))
         np.testing.assert_allclose(exp.shap.margin, margin, rtol=1e-5, atol=1e-5)
+
+
+# --- waterfalls, the explained Stage 1 model, wording ------------------------------------
+
+
+def test_waterfalls_for_the_first_test_patients(trained, explained):
+    cfg, _, _ = trained
+    summary = json.loads((explained.run_dir / "importance.json").read_text())
+    for model in ("clinical", "fusion"):
+        table = pd.read_csv(explained.shap_paths[model], keep_default_na=False)
+        drawn = table["waterfall_path"] != ""
+        assert drawn.sum() == summary[model]["n_waterfall_plots"] == 20  # the default
+        assert drawn.iloc[:20].all() and not drawn.iloc[20:].any()
+        for path in table.loc[drawn, "waterfall_path"]:
+            assert path.startswith(cfg["paths"]["explanations_dir"])
+            assert Path(path).read_bytes()[:4] == b"\x89PNG"
+            assert "S0" not in Path(path).name  # no patient IDs in file names
+        assert summary[model]["interpretation"].startswith("Positive SHAP values are associated")
+    reports = list(explained.run_dir.rglob("*"))
+    assert not any("waterfall" in p.name or "summary" in p.name for p in reports)
+
+
+@pytest.mark.parametrize(("n", "expected"), [(0, 0), (None, 75), (3, 3)])
+def test_waterfall_count(trained, n, expected):
+    cfg, results, df = trained
+    cfg = {
+        **cfg,
+        "explain": {**cfg["explain"], "tabular_models": ["clinical"], "waterfall_max_patients": n},
+    }
+    result = explain_tabular(cfg, clinical_df=df)
+    table = pd.read_csv(result.shap_paths["clinical"], keep_default_na=False)
+    assert len(table) == len(results["clinical"].test_patients) == 75
+    assert (table["waterfall_path"] != "").sum() == expected
+
+
+@pytest.mark.parametrize("n", [-1, 2.5, "3", True])
+def test_bad_waterfall_count_is_refused_before_a_run_starts(trained, n):
+    cfg, _, _ = trained
+    cfg = {**cfg, "explain": {**cfg["explain"], "waterfall_max_patients": n}}
+    before = explain_runs(cfg)
+    with pytest.raises(ValueError, match="waterfall_max_patients"):
+        explain_tabular(cfg)
+    assert explain_runs(cfg) == before
+
+
+@pytest.fixture(scope="module")
+def two_model_run(tmp_path_factory):
+    """Stage 1 with logistic regression (primary) and XGBoost, which is saved too."""
+    pytest.importorskip("xgboost")
+    from lungrisk.clinical.train import train_clinical
+
+    root = tmp_path_factory.mktemp("two_models")
+    df = make_clinical_df()
+    cfg, _ = train_tabular_stages(root, df)  # for the paths, split and explain settings
+    stage1 = yaml.safe_load(
+        next(
+            (Path(cfg["paths"]["reports_dir"]) / "runs").glob("*_clinical_test/config.yaml")
+        ).read_text()
+    )
+    stage1.pop("model")
+    result = train_clinical(
+        {
+            **stage1,
+            "run_name": "clinical_two_models",
+            "models": {
+                "logistic_regression": {"params": {}},
+                "xgboost": {"params": {"n_estimators": 30, "max_depth": 2}},
+            },
+            "primary_model": "logistic_regression",
+        }
+    )
+    explain_cfg = {
+        **cfg,
+        "explain": {
+            **cfg["explain"],
+            "clinical_run": result.run_dir.name,
+            "tabular_models": ["clinical"],
+            "clinical_model": "xgboost",
+            "waterfall_max_patients": 2,
+        },
+    }
+    return explain_cfg, result, df
+
+
+def test_xgboost_explained_with_tree_shap_when_it_is_not_the_primary_model(two_model_run):
+    cfg, stage1, df = two_model_run
+    assert stage1.primary_model == "logistic_regression"
+    result = explain_tabular(cfg, clinical_df=df)
+    summary = json.loads((result.run_dir / "importance.json").read_text())["clinical"]
+    assert summary["model_name"] == "xgboost"
+    assert summary["method"].startswith("TreeSHAP (shap.TreeExplainer")
+    table = pd.read_csv(result.shap_paths["clinical"], keep_default_na=False)
+    shap_cols = [c for c in table.columns if c.startswith("shap_")]
+    total = table["base_value"] + table[shap_cols].sum(axis=1)
+    np.testing.assert_allclose(total, logit(table["prob"]), atol=1e-4)
+    # These are the XGBoost model's probabilities, not the primary model's saved ones.
+    saved = stage1.predictions_path
+    primary = pd.read_csv(saved, dtype={"patient_id": str}).query("split == 'test'")
+    assert not np.allclose(table["prob"], primary["prob"])
+    assert (table["waterfall_path"] != "").sum() == 2
+
+    primary_cfg = {**cfg, "explain": {**cfg["explain"], "clinical_model": "primary"}}
+    again = json.loads(
+        (explain_tabular(primary_cfg, clinical_df=df).run_dir / "importance.json").read_text()
+    )
+    assert again["clinical"]["model_name"] == "logistic_regression"
+    assert again["clinical"]["method"] == "linear SHAP"
+
+
+def test_unknown_clinical_model_is_refused_before_a_run_starts(two_model_run):
+    cfg, _, df = two_model_run
+    bad = {**cfg, "explain": {**cfg["explain"], "clinical_model": "mlp"}}
+    before = explain_runs(cfg)
+    with pytest.raises(ValueError, match="no saved model 'mlp'"):
+        explain_tabular(bad, clinical_df=df)
+    assert explain_runs(cfg) == before
+
+
+def test_non_primary_model_must_reproduce_its_test_metrics(two_model_run, tmp_path):
+    cfg, stage1, df = two_model_run
+    metrics_path = stage1.run_dir / "metrics.json"
+    original = metrics_path.read_text()
+    metrics = json.loads(original)
+    metrics["test_xgboost"]["auc"] -= 0.01
+    metrics_path.write_text(json.dumps(metrics))
+    try:
+        before = explain_runs(cfg)
+        with pytest.raises(ValueError, match="does not reproduce its saved test AUC"):
+            explain_tabular(cfg, clinical_df=df)
+        assert explain_runs(cfg) == before
+    finally:
+        metrics_path.write_text(original)
+
+
+def test_outputs_say_associated_with_higher_predicted_risk(trained, explained, tmp_path, capsys):
+    from lungrisk.explain.wording import HIGHER, forbidden_words
+
+    text = (explained.run_dir / "importance.json").read_text()
+    path = tmp_path / "explain.yaml"
+    path.write_text(yaml.safe_dump(trained[0]))
+    main(["--config", str(path)])
+    text += capsys.readouterr().out
+    assert HIGHER in text
+    assert forbidden_words(text) == []

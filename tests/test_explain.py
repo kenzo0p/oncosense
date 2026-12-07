@@ -9,7 +9,14 @@ from sklearn.preprocessing import StandardScaler
 
 from lungrisk.clinical.features import feature_groups
 from lungrisk.clinical.model import build_pipeline
-from lungrisk.explain.tabular import explain_pipeline, global_importance, group_columns
+from lungrisk.explain.tabular import (
+    explain_pipeline,
+    format_feature_value,
+    global_importance,
+    group_columns,
+    plot_waterfall,
+    waterfall_steps,
+)
 from lungrisk.fusion.stacking import build_meta_model, logit
 
 pytest.importorskip("shap")
@@ -130,3 +137,60 @@ def test_explain_pipeline_rejects_bad_input(table):
     rf.fit(numeric, y)
     with pytest.raises(TypeError, match="RandomForestClassifier"):
         explain_pipeline(rf, numeric.iloc[:50], numeric.iloc[50:60])
+
+
+# --- per-patient waterfall --------------------------------------------------------------
+
+
+def test_waterfall_steps_add_up_from_the_base_value():
+    values = pd.Series({"age": 0.5, "sex": -0.2, "bmi": 0.05, "copd": -0.01})
+    before = values.copy()
+    steps = waterfall_steps(values, -1.0, max_display=10)
+    assert list(steps["label"]) == ["copd", "bmi", "sex", "age"]  # largest |value| on top
+    assert steps["start"].iloc[0] == -1.0
+    assert steps["end"].iloc[-1] == pytest.approx(-1.0 + values.sum())
+    np.testing.assert_allclose(steps["end"] - steps["start"], steps["value"])
+    np.testing.assert_allclose(steps["start"].iloc[1:], steps["end"].iloc[:-1])
+    pd.testing.assert_series_equal(values, before)
+
+
+def test_waterfall_groups_the_smallest_features():
+    values = pd.Series({"a": 1.0, "b": -0.8, "c": 0.1, "d": -0.05, "e": 0.02})
+    steps = waterfall_steps(values, 0.0, max_display=2)
+    assert list(steps["label"]) == ["3 other features", "b", "a"]
+    assert steps["value"].iloc[0] == pytest.approx(0.1 - 0.05 + 0.02)
+    assert steps["end"].iloc[-1] == pytest.approx(values.sum())
+
+
+def test_waterfall_labels_carry_the_patients_values():
+    values = pd.Series({"age": 0.3, "sex": 0.1, "noise": -0.2})
+    features = pd.Series({"age": 67.0, "sex": "male", "noise": np.nan})
+    steps = waterfall_steps(values, 0.0, feature_values=features)
+    assert set(steps["label"]) == {"age = 67", "sex = male", "noise = missing"}
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [(np.nan, "missing"), (None, "missing"), (0.123456, "0.123"), ("x", "x"), (3, "3")],
+)
+def test_format_feature_value(value, text):
+    assert format_feature_value(value) == text
+
+
+def test_waterfall_rejects_bad_input():
+    with pytest.raises(ValueError, match="No SHAP values"):
+        waterfall_steps(pd.Series(dtype=float), 0.0)
+    with pytest.raises(ValueError, match="finite"):
+        waterfall_steps(pd.Series({"a": np.nan}), 0.0)
+    with pytest.raises(ValueError, match="finite"):
+        waterfall_steps(pd.Series({"a": 1.0}), np.inf)
+    with pytest.raises(ValueError, match="max_display"):
+        waterfall_steps(pd.Series({"a": 1.0}), 0.0, max_display=0)
+
+
+def test_plot_waterfall_writes_a_png(tmp_path):
+    values = pd.Series({f"f{i}": v for i, v in enumerate([0.4, -0.3, 0.2, -0.1, 0.05])})
+    path = plot_waterfall(
+        values, -0.5, tmp_path / "w" / "p.png", title="t", max_display=3, note="a note"
+    )
+    assert path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"

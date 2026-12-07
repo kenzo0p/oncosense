@@ -6,13 +6,15 @@ Grad-CAM (Selvaraju RR, Cogswell M, Das A, et al. Grad-CAM: Visual explanations 
 deep networks via gradient-based localization. ICCV 2017, arXiv:1610.02391): weight
 each feature map of ``explain.ct.target_layer`` by the mean gradient of the cancer logit,
 sum them, keep the positive part and upsample (trilinear) to the input volume. A high
-value marks a region that pushed the prediction *towards* cancer; regions that argued
-against it are 0. Each map is scaled so its maximum is 1 (the raw maximum is kept as
-``cam_max``); an all-zero map means no region pushed towards cancer.
+value marks a region associated with higher predicted risk (its features raised the
+logit); regions associated with lower predicted risk are 0. Each map is scaled so its
+maximum is 1 (the raw maximum is kept as ``cam_max``); an all-zero map means no region
+raised the logit. Every output uses the wording of ``lungrisk.explain.wording``.
 
 Maps are in the space of the Stage 2 cache (lung-cropped, resampled, resized), and only
 as fine as the target layer's grid (see ``configs/explain.yaml``). They show where the
-model looked, not a lesion segmentation, and not a clinical cause.
+model looked, not a lesion segmentation or a diagnosis. The 3D nodule model is explained
+by ``lungrisk.explain.nodules``.
 
 Sanity check (Adebayo J, Gilmer J, Muelly M, et al. Sanity checks for saliency maps.
 NeurIPS 2018, arXiv:1810.03292), model randomisation: per patient, the Spearman rank
@@ -58,6 +60,7 @@ from lungrisk.ct.data import CTVolumeDataset, load_processed_manifest
 from lungrisk.ct.models import build_ct_model
 from lungrisk.ct.train import predict, resolve_device
 from lungrisk.explain.runs import LATEST, explanations_dir, resolve_stage_run
+from lungrisk.explain.wording import DISCLAIMER, GRAD_CAM_INTERPRETATION, HIGHER
 
 logger = get_logger(__name__)
 
@@ -186,7 +189,7 @@ def plot_overlay(volume: np.ndarray, cam: np.ndarray, path: str | Path, *, title
         ax.imshow(heat, cmap="inferno", alpha=0.45, vmin=0, vmax=1, origin="lower")
         ax.set_title(name)
         ax.set_axis_off()
-    fig.suptitle(title)
+    fig.suptitle(f"{title}\nbright = {HIGHER}")
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=120)
@@ -307,6 +310,7 @@ def explain_ct(cfg: dict[str, Any]) -> CTExplainResult:
         summary = {
             "explained_run": run.name,
             "method": "Grad-CAM",
+            "interpretation": GRAD_CAM_INTERPRETATION,
             "target_layer": layer,
             "feature_map_grid": list(grid),
             "volume_shape": list(shape),
@@ -350,7 +354,7 @@ def main(argv: list[str] | None = None) -> None:
     if valid:
         print(f"Random-model Spearman (median): {np.median(valid):.2f}  (near 1 = suspicious)")
     print(f"Run folder: {result.run_dir}")
-    print("Research prototype: maps show where the model looked, not a diagnosis.")
+    print(f"{DISCLAIMER} {GRAD_CAM_INTERPRETATION}")
 
 
 if __name__ == "__main__":

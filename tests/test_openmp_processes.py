@@ -154,6 +154,10 @@ def test_stage4_saliency_modules_do_not_import_xgboost_or_shap():
         from lungrisk.ct.models import build_ct_model
         cam = s.GradCam(build_ct_model({"architecture": "resnet10"}), "layer3")
         cam(torch.rand(2, 1, 32, 32, 32))  # multi-threaded torch works
+        import lungrisk.explain.nodules as n
+        from lungrisk.ct.models import build_patch_model
+        cam = n.GradCam(build_patch_model({"architecture": "resnet18_3d"}), "layer4")
+        cam(torch.rand(2, 1, 48, 48, 48))
         assert "xgboost" not in sys.modules, "Stage 4 Grad-CAM must not load xgboost"
         assert "shap" not in sys.modules, "Stage 4 Grad-CAM must not load shap"
         """

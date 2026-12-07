@@ -456,29 +456,50 @@ the run of each stage (`latest` or a run folder name). Each reloaded model must
 reproduce its run's saved test predictions, so the explanations belong to the model
 that was evaluated.
 
+Every output says what an explanation is: a feature value or image region
+"associated with higher predicted risk" (or lower), never a cause
+(`lungrisk.explain.wording`, checked by the tests).
+
 - `make explain-tabular`: SHAP values (in log-odds) for the clinical model (linear SHAP
-  for logistic regression, interventional TreeSHAP for XGBoost; a Platt-recalibrated
-  model's values are scaled by its slope) and the fusion model (if it is isotonic-
-  recalibrated, a step map that is not additive, the values explain the stacker's
-  log-odds before that map).
+  for logistic regression, `shap.TreeExplainer` interventional TreeSHAP for XGBoost; a
+  Platt-recalibrated model's values are scaled by its slope) and the fusion model (if it
+  is isotonic-recalibrated, a step map that is not additive, the values explain the
+  stacker's log-odds before that map). `explain.clinical_model` picks the Stage 1 model:
+  `xgboost` in `configs/explain.yaml` (TreeSHAP even when the primary model is the
+  logistic regression; its reload is checked against the run's saved test AUC and
+  Brier) or `primary`.
   The reference is a seeded sample of the run's training patients; the explained
   patients are its test patients. Missing indicators and one-hot columns are summed
   back to their clinical feature. Per patient, `base_value + sum(SHAP) = logit(prob)`
-  (checked on every run).
-- `make explain-ct`: Grad-CAM maps for the CT model's test patients at
+  (checked on every run). Figures: a global summary (one dot per patient and feature)
+  and a waterfall per patient (`explain.waterfall_max_patients`, default the first 20
+  test patients): from the reference average, each feature's contribution in red
+  (associated with higher predicted risk) or blue (lower), to the patient's log-odds.
+- `make explain-ct`: Grad-CAM maps for the whole-scan CT model's test patients at
   `explain.ct.target_layer`. They are coarse (an 8^3 grid for resnet `layer4` on 128^3
   volumes) and show where the model looked, not a lesion outline. A model-randomisation
   sanity check (Adebayo et al., NeurIPS 2018) compares each map with one from the same
   network with random weights; a median Spearman correlation near 1 means the maps do
   not reflect what the model learned.
-- `make explain`: both, in separate processes.
+- `make explain-nodules`: Grad-CAM for the 3D nodule model (`explain.nodule_run`) on its
+  test patches, at `explain.nodule.target_layer` (`layer4`, the last convolutional block:
+  a 3^3 grid on the 48^3 patches, upsampled). One figure per patch: the axial, coronal
+  and sagittal slices through the patch centre (the nodule), without and with the map.
+  Sanity check: the same Grad-CAM with every weight re-initialised, with the same figure
+  per patch. A patch's heatmap counts as changed if the Spearman correlation of the two
+  maps is below `explain.nodule.sanity_max_spearman` (0.5, a project setting: the paper
+  gives no cut-off); the check passes if most heatmaps changed, and warns otherwise.
+- `make explain`: all three, in separate processes.
 
 Outputs: `reports/runs/<timestamp>_explain_tabular/` (`importance.json`: mean |SHAP| per
-feature; `figures/importance_*.png`) and `reports/runs/<timestamp>_explain_ct/`
-(`explanations.json`: settings, counts, sanity-check summary). These are aggregates only.
-Per-patient SHAP tables, summary plots, saliency maps and scan overlays go to
-`data/processed/explanations/<run>/` (gitignored). Explanations describe the model,
-not what causes cancer.
+feature; `figures/importance_*.png`), `reports/runs/<timestamp>_explain_ct/` and
+`reports/runs/<timestamp>_explain_nodules/` (`explanations.json`: settings, counts,
+sanity-check summary; for nodules also `figures/gradcam_sanity_spearman.png`, the
+histogram of correlations). These are aggregates only. Per-patient SHAP tables, summary
+plots, waterfalls, saliency maps and scan overlays (both nodule figures per patch:
+`figures/gradcam_<i>.png`, `figures/gradcam_random_<i>.png`) go to
+`data/processed/explanations/<run>/` (gitignored). Explanations describe the model, not
+the patient's biology.
 
 ## Serving: API and app
 

@@ -8,7 +8,7 @@ CT_WORKERS ?= 1
 CT_INPUT ?= data/raw/luna16
 CT_OUTPUT ?= data/processed/ct_cache
 
-.PHONY: help install lint format test check split synthetic-clinical train-clinical preprocess-ct preprocess-ct-folder patches train-ct train-nodules train-nodules-2d train-fusion train-fusion-nodules luna25-clinical explain explain-tabular explain-ct api app clean
+.PHONY: help install lint format test check split synthetic-clinical train-clinical preprocess-ct preprocess-ct-folder patches train-ct train-nodules train-nodules-2d train-fusion train-fusion-nodules luna25-clinical explain explain-tabular explain-ct explain-nodules api app clean
 
 help:
 	@echo "make install  - install package + dev tools into the active Python"
@@ -30,7 +30,8 @@ help:
 	@echo "make train-fusion-nodules - Stage 3: LUNA25 clinical risk + CT nodule score, recalibrated"
 	@echo "make explain-tabular - Stage 4: SHAP for the clinical and fusion models"
 	@echo "make explain-ct     - Stage 4: Grad-CAM saliency maps for the CT model"
-	@echo "make explain        - both (separate processes: torch and xgboost never mix)"
+	@echo "make explain-nodules - Stage 4: Grad-CAM for the 3D nodule model, with a sanity check"
+	@echo "make explain        - all three (separate processes: torch and xgboost never mix)"
 	@echo "make api      - serve the trained runs in configs/serving.yaml (FastAPI, reload)"
 	@echo "make app      - run the Streamlit app (a client of make api)"
 	@echo "make clean    - remove caches"
@@ -102,7 +103,10 @@ explain-tabular:
 explain-ct:
 	$(PYTHON) -m lungrisk.explain.saliency --config configs/explain.yaml
 
-explain: explain-tabular explain-ct
+explain-nodules:
+	$(PYTHON) -m lungrisk.explain.nodules --config configs/explain.yaml
+
+explain: explain-tabular explain-ct explain-nodules
 
 api:
 	$(PYTHON) -m uvicorn api.main:app --reload --reload-dir api --reload-dir src
