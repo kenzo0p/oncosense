@@ -9,7 +9,8 @@ Stage 3 `fusion/` (clinical + CT) → Stage 4 `explain/` (SHAP, saliency). Share
 `configs/base.yaml`): tables in `common/datasets.py`, scans in `ct/io.py`, audit in
 `notebooks/01_data_audit.ipynb`. Serving: `serving/` (served runs), `api/` (FastAPI; `/api/...` for the Next.js dashboard
 in `api/dashboard.py`, SQLite via SQLModel in `api/db.py`, `.env` settings in
-`api/settings.py`), `app/` (Streamlit, an API client only), `Dockerfile` +
+`api/settings.py`), `app/` (Streamlit, an API client only), `web/` (Next.js 16
+dashboard, an API client only; see `web/README.md`), `Dockerfile` +
 `docker-compose.yml`. Report: `report.py` (aggregates of saved
 runs into `reports/`, `scripts/make_report_figures.py`). Settings: `configs/*.yaml`
 (`configs/serving.yaml` for the API, `configs/report.yaml` for the report).
@@ -79,6 +80,9 @@ make docker    # docker compose up --build (API + app; data/models/reports mount
 make demo      # SYNTHETIC demo: made-up patients/scans, Stages 1-3, all in data/demo/
 make demo-api  # serve the demo (configs/serving_demo.yaml: notice on every answer)
 make demo-clean  # rm -rf data/demo
+make web       # Next.js dashboard on :3000 (make web-install first; client of make api)
+make web-api-types  # regenerate web/lib/api/schema.ts after changing the API
+make web-check # dashboard lint + format + typecheck + vitest + build
 ```
 
 The Makefile uses `.venv/bin/python` when it exists. Python 3.11 only.

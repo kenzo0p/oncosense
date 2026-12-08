@@ -21,6 +21,7 @@ data/            raw/ and processed/ (gitignored: never committed)
 src/lungrisk/    the package (clinical, ct, fusion, explain, common)
 api/             FastAPI service (serves the trained runs)
 app/             Streamlit app (a client of the API)
+web/             Next.js dashboard (a client of the API's /api endpoints)
 configs/         YAML configs; stage configs `extends: base.yaml`
 notebooks/       exploration only
 tests/           pytest (synthetic data only)
@@ -595,6 +596,32 @@ schema is at http://127.0.0.1:8000/openapi.json.
   failed.
 - The fused risk is only given when the served fusion run was trained on the exact
   clinical and CT runs that produced the scores; otherwise `warnings` says why.
+
+### Dashboard (`web/`)
+
+A Next.js dashboard for the `/api` endpoints: overview, new assessment, CT analysis
+(upload, job progress, nodule table and a slice viewer with the Grad-CAM overlay),
+patients, model performance (AUC with 95% CI, Brier score, ROC and calibration) and
+about. It is a client of the API only: no model or patient data lives in `web/`.
+
+```bash
+make web-install          # npm ci (Node.js 22.12 or later)
+make api                  # or make demo-api, in another terminal
+make web                  # http://localhost:3000
+```
+
+- The API address is `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`; copy
+  `web/.env.example` to `web/.env.local`). The API must allow the dashboard's origin
+  (`LUNGRISK_CORS_ORIGINS`, default `http://localhost:3000`; `127.0.0.1:3000` is a
+  different origin).
+- `web/lib/api/schema.ts` is generated from the API's OpenAPI document: after changing
+  the API, run `make web-api-types` with the API running and commit the result.
+- Every page shows "Research decision-support prototype, not for clinical use" and the
+  API's serving notice (e.g. the synthetic demo). Risk bands appear only when the API
+  serves cited cut-offs; each band is shown with its label, an icon and the probability,
+  never colour alone.
+- `make web-check` runs ESLint, Prettier, the TypeScript check, Vitest and the
+  production build.
 
 ### Docker
 

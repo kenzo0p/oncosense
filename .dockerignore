@@ -32,3 +32,5 @@ tests/
 .env
 .env.*
 .streamlit/secrets.toml
+# The Next.js dashboard is built and served on its own (npm), not in the API image.
+web/
