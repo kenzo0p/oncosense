@@ -9,7 +9,7 @@ import { DataItem } from "@/components/metric"
 import { PageHeader } from "@/components/page-header"
 import { RiskBadge } from "@/components/risk-badge"
 import { CardSkeleton, EmptyState, QueryError } from "@/components/states"
-import { JobStatusBadge } from "@/components/views/ct-view"
+import { JobStatusBadge } from "@/components/ct/job-status-badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import {
@@ -229,7 +229,7 @@ export function PatientDetailView({ id }: { id: number }) {
                       </TableCell>
                       <TableCell className="text-right">
                         <Button asChild variant="ghost" size="sm">
-                          <Link href={`/ct?job=${j.job_id}`}>Open</Link>
+                          <Link href={`/ct/${j.job_id}`}>Open</Link>
                         </Button>
                       </TableCell>
                     </TableRow>

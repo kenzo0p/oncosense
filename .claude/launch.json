@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "demo-api",
+      "runtimeExecutable": "make",
+      "runtimeArgs": ["demo-api"],
+      "port": 8000
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "make",
+      "runtimeArgs": ["web"],
+      "port": 3000
+    }
+  ]
+}

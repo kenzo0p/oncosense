@@ -20,7 +20,8 @@ export const keys = {
 export const recordKeys = [["stats"], ["assessments"], ["patients"], ["patient"]] as const
 
 const MINUTE = 60_000
-const POLL_MS = 1_500
+/** CT jobs are polled every 2 s while queued or running. */
+export const POLL_MS = 2_000
 
 export const healthQuery = () =>
   queryOptions({
@@ -90,6 +91,7 @@ export const ctSlicesQuery = (jobId: string, nodule: number, plane: Plane) =>
     queryKey: keys.ctSlices(jobId, nodule, plane),
     queryFn: ({ signal }) => api.ctSlices(jobId, { nodule, plane }, signal),
     staleTime: Infinity, // a finished job's slices never change
+    gcTime: 30 * MINUTE, // kept while the page is open, so switching back is instant
   })
 
 export const modelMetricsQuery = () =>

@@ -1,7 +1,7 @@
 /** One typed function per API endpoint the dashboard uses (see `client.ts`). */
 import { z } from "zod"
 
-import { request, type Schemas } from "./client"
+import { request, uploadWithProgress, type Schemas, type UploadOptions } from "./client"
 
 export type Health = Schemas["HealthResponse"]
 export type Stats = Schemas["StatsResponse"]
@@ -155,7 +155,9 @@ export const api = {
   predictClinical: (body: ClinicalAssessmentRequest) =>
     request<ClinicalAssessmentResponse>("/api/predict/clinical", { method: "POST", json: body }),
 
-  uploadCT: (form: FormData) => request<CTJob>("/api/ct/upload", { method: "POST", form }),
+  /** Upload a scan; `onProgress` follows the bytes sent (see `uploadWithProgress`). */
+  uploadCT: (form: FormData, options: Omit<UploadOptions, "params"> = {}) =>
+    uploadWithProgress<CTJob>("/api/ct/upload", form, options),
 
   ctJob: (jobId: string, signal?: AbortSignal) =>
     request<CTJob>("/api/ct/jobs/{job_id}", { params: { job_id: jobId }, signal }),

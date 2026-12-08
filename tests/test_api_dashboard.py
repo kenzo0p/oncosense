@@ -574,6 +574,8 @@ def test_a_ct_upload_is_scored_in_the_background(api):
     assert r.status_code == 202, r.text
     created = r.json()
     assert created["status"] == "queued" and created["progress"] == 0
+    assert created["stage"] == "ctnodule"  # known before scoring (the dashboard's steps)
+    assert created["nodules"] is None and created["patient_ct_score"] is None
     assert created["status_url"] == f"/api/ct/jobs/{created['job_id']}"
     assert len(created["job_id"]) == 32
 

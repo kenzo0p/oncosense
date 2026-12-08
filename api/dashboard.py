@@ -509,7 +509,13 @@ def ct_upload(
         scan_path = save_uploads(uploads, scan_dir, max_bytes=model.max_upload_bytes)
         with Session(state.engine) as session:
             patient = resolve_patient(session, ref)
-            job = CTJob(id=uuid.uuid4().hex, patient_id=patient.id, status="queued")
+            # The stage is known now: the dashboard's progress steps depend on it.
+            job = CTJob(
+                id=uuid.uuid4().hex,
+                patient_id=patient.id,
+                status="queued",
+                result={"stage": stage},
+            )
             session.add(job)
             session.commit()
             session.refresh(job)

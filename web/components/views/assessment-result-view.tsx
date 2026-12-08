@@ -151,7 +151,7 @@ function InputsCard({ result }: { result: ClinicalAssessmentResponse }) {
               <dt className="text-muted-foreground">CT analysis</dt>
               <dd className="text-right">
                 {ctJob ? (
-                  <Link href={`/ct?job=${ctJob}`} className="underline underline-offset-4">
+                  <Link href={`/ct/${ctJob}`} className="underline underline-offset-4">
                     {ctJob.slice(0, 8)}…
                   </Link>
                 ) : (
