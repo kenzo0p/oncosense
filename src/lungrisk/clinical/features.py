@@ -5,9 +5,9 @@ Schema
 Every Stage 1 table is mapped to these field names and codings (``lungrisk.clinical.data``
 does the mapping from a dataset's own columns, set in config). The coding follows the
 predictors of PLCOm2012 (Tammemägi MC, et al. Selection criteria for lung-cancer
-screening. N Engl J Med. 2013;368(8):728-736. doi:10.1056/NEJMoa1211776); check the race
-groups and education levels against the paper when its coefficients are pasted into
-``configs/plcom2012.yaml``.
+screening. N Engl J Med. 2013;368(8):728-736. doi:10.1056/NEJMoa1211776): the race groups
+and the six education levels are those of the paper's Table 2 (coefficients and sources in
+``configs/plcom2012.yaml``).
 
 * ``age`` (years), ``bmi`` (kg/m^2)
 * ``sex``: male / female
