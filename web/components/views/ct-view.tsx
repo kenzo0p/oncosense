@@ -593,7 +593,7 @@ function JobView({ jobId }: { jobId: string }) {
             {j.status === "done" && (
               <Button asChild size="sm">
                 <Link
-                  href={`/assess?patient=${encodeURIComponent(j.patient_code)}&ct_job=${j.job_id}`}
+                  href={`/assessments/new?patient=${encodeURIComponent(j.patient_code)}&ct_job=${j.job_id}`}
                 >
                   <ClipboardPlus aria-hidden /> Use in an assessment
                 </Link>

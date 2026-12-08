@@ -10,6 +10,7 @@ export const keys = {
   assessments: (q: object) => ["assessments", q] as const,
   patients: (q: object) => ["patients", q] as const,
   patient: (id: number) => ["patient", id] as const,
+  assessment: (id: number) => ["assessment", id] as const,
   ctJob: (id: string) => ["ct-job", id] as const,
   ctSlices: (id: string, nodule: number, plane: Plane) => ["ct-slices", id, nodule, plane] as const,
   modelMetrics: ["model-metrics"] as const,
@@ -55,6 +56,14 @@ export const patientsQuery = (q: { limit?: number; offset?: number } = {}) =>
 
 export const patientQuery = (id: number) =>
   queryOptions({ queryKey: keys.patient(id), queryFn: ({ signal }) => api.patient(id, signal) })
+
+/** One saved assessment; it never changes, so it is never refetched. */
+export const assessmentQuery = (id: number) =>
+  queryOptions({
+    queryKey: keys.assessment(id),
+    queryFn: ({ signal }) => api.assessment(id, signal),
+    staleTime: Infinity,
+  })
 
 export function isJobFinished(job: Pick<CTJob, "status"> | undefined): boolean {
   return job?.status === "done" || job?.status === "failed"

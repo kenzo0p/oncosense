@@ -31,6 +31,21 @@ export function bandKey(band: RiskBand | null | undefined): BandKey {
   return band ?? "unbanded"
 }
 
+/**
+ * The band of a probability under the API's cut-offs, by the API's own rule
+ * (`lungrisk.serving.risk_bands.RiskBands.band`): low below `low_below`, high from
+ * `high_from` on, intermediate between. No cut-offs (or no probability): "unbanded".
+ */
+export function bandOf(
+  risk: number | null | undefined,
+  cutoffs: { low_below: number; high_from: number } | null | undefined
+): BandKey {
+  if (!cutoffs || risk === null || risk === undefined || !Number.isFinite(risk)) return "unbanded"
+  if (risk < cutoffs.low_below) return "low"
+  if (risk >= cutoffs.high_from) return "high"
+  return "intermediate"
+}
+
 export function bandDescription(
   band: BandKey,
   cutoffs?: { low_below: number; high_from: number } | null
@@ -43,4 +58,25 @@ export function bandDescription(
   if (band === "low") return `Predicted risk below ${low}.`
   if (band === "high") return `Predicted risk of ${high} or more.`
   return `Predicted risk from ${low} to below ${high}.`
+}
+
+// The result page notes when the clinical model and PLCOm2012 differ by more than this
+// factor. A display rule from the dashboard's specification, not a clinical threshold.
+export const DISAGREEMENT_RATIO = 2
+
+/**
+ * How many times the larger probability is the smaller (1 or more): `null` when either
+ * is missing, `Infinity` when only one of them is 0.
+ */
+export function riskRatio(
+  a: number | null | undefined,
+  b: number | null | undefined
+): number | null {
+  if (a === null || a === undefined || b === null || b === undefined) return null
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null
+  const low = Math.min(a, b)
+  const high = Math.max(a, b)
+  if (high <= 0) return 1
+  if (low <= 0) return Infinity
+  return high / low
 }

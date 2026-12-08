@@ -10,13 +10,13 @@ import {
 
 export interface NavItem {
   title: string
-  href: "/" | "/assess" | "/ct" | "/patients" | "/performance" | "/about"
+  href: "/" | "/assessments/new" | "/ct" | "/patients" | "/performance" | "/about"
   icon: LucideIcon
 }
 
 export const NAV_ITEMS: readonly NavItem[] = [
   { title: "Dashboard", href: "/", icon: LayoutDashboard },
-  { title: "New assessment", href: "/assess", icon: ClipboardPlus },
+  { title: "New assessment", href: "/assessments/new", icon: ClipboardPlus },
   { title: "CT analysis", href: "/ct", icon: ScanLine },
   { title: "Patients", href: "/patients", icon: Users },
   { title: "Model performance", href: "/performance", icon: ChartLine },

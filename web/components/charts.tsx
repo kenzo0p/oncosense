@@ -27,14 +27,8 @@ import {
 
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart"
 import type { ShapValue, StageMetrics, Stats } from "@/lib/api/endpoints"
-import {
-  formatDate,
-  formatMetric,
-  formatPercent,
-  formatSigned,
-  formatWeek,
-  humanize,
-} from "@/lib/format"
+import { formatDate, formatMetric, formatPercent, formatSigned, formatWeek } from "@/lib/format"
+import { shapLabel } from "@/lib/intake"
 import { BAND_COLOR, BAND_KEYS, BAND_LABEL, type BandKey } from "@/lib/risk"
 import { cn } from "@/lib/utils"
 
@@ -222,28 +216,31 @@ export function WeeklyChart({ weeks }: { weeks: Stats["assessments_per_week"] })
  * associated with a higher predicted risk, blue for a lower one; each bar is labelled
  * with its signed value, so the direction never rests on colour.
  */
+/**
+ * SHAP values of one patient as horizontal bars, largest |SHAP| first: red bars are
+ * associated with higher predicted risk, blue bars with lower. Each label names the
+ * input and the patient's value; the signed value sits at the bar's end.
+ */
 export function ShapChart({ values, unit }: { values: ShapValue[]; unit: string }) {
-  const data = values.map((v) => ({
-    ...v,
-    label: `${humanize(v.feature)} = ${v.value}`,
-    signed: formatSigned(v.shap),
-  }))
+  const data = [...values]
+    .sort((a, b) => Math.abs(b.shap) - Math.abs(a.shap))
+    .map((v) => ({ ...v, label: shapLabel(v), signed: formatSigned(v.shap) }))
   const max = Math.max(...data.map((d) => Math.abs(d.shap)), 1e-6)
   const config = {
-    higher: { label: "Associated with higher predicted risk", color: "var(--chart-2)" },
-    lower: { label: "Associated with lower predicted risk", color: "var(--chart-1)" },
+    higher: { label: "Associated with higher predicted risk", color: "var(--shap-higher)" },
+    lower: { label: "Associated with lower predicted risk", color: "var(--shap-lower)" },
   } satisfies ChartConfig
   const height = Math.max(160, data.length * 36 + 40)
   return (
     <div>
       <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden className="size-2.5 rounded-sm bg-[var(--chart-2)]" /> Higher predicted
-          risk (+)
+          <span aria-hidden className="size-2.5 rounded-sm bg-[var(--shap-higher)]" />
+          Associated with higher predicted risk (+)
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden className="size-2.5 rounded-sm bg-[var(--chart-1)]" /> Lower predicted
-          risk (−)
+          <span aria-hidden className="size-2.5 rounded-sm bg-[var(--shap-lower)]" />
+          Associated with lower predicted risk (−)
         </span>
       </div>
       <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
@@ -252,6 +249,7 @@ export function ShapChart({ values, unit }: { values: ShapValue[]; unit: string 
           layout="vertical"
           margin={{ top: 0, right: 16, left: 8, bottom: 0 }}
           barCategoryGap={4}
+          accessibilityLayer
         >
           <CartesianGrid horizontal={false} stroke={GRID} />
           <XAxis
@@ -265,7 +263,7 @@ export function ShapChart({ values, unit }: { values: ShapValue[]; unit: string 
           <YAxis
             type="category"
             dataKey="label"
-            width={160}
+            width={200}
             tickLine={false}
             axisLine={false}
             tick={{ ...TICK, fill: "var(--foreground)" }}
@@ -297,6 +295,19 @@ export function ShapChart({ values, unit }: { values: ShapValue[]; unit: string 
           </Bar>
         </BarChart>
       </ChartContainer>
+      <ChartData
+        caption={`SHAP values (${unit})`}
+        columns={["Input", "SHAP value", "Meaning"]}
+        rows={data.map((d) => [
+          d.label,
+          d.signed,
+          d.direction === "higher"
+            ? "Associated with higher predicted risk"
+            : d.direction === "lower"
+              ? "Associated with lower predicted risk"
+              : "No association",
+        ])}
+      />
     </div>
   )
 }

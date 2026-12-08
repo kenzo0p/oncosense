@@ -10,6 +10,8 @@
 * ``GET /api/ct/jobs/{id}``: status and progress; when done, the nodules and the CT score.
 * ``GET /api/ct/jobs/{id}/slices``: a nodule's patch slices and Grad-CAM heatmaps (PNG).
 * ``GET /api/patients``, ``/api/patients/{id}``, ``/api/assessments``, ``/api/stats``.
+* ``GET /api/assessments/{id}``: one assessment as ``POST /api/predict/clinical``
+  answered it (its notes, SHAP values and band cut-offs are stored with it).
 * ``GET /api/model/metrics``: each served run's saved test AUC (95% CI), Brier score,
   ROC and calibration points.
 
@@ -68,6 +70,7 @@ from api.schemas import (
     WeekCount,
 )
 from api.settings import Settings
+from lungrisk.clinical.plco import HORIZON_YEARS, SOURCE
 from lungrisk.common.config import ConfigError
 from lungrisk.common.log import get_logger
 from lungrisk.explain.runs import explanations_dir
@@ -83,6 +86,7 @@ DB_NAME = "lungrisk.db"
 JOBS_SUBDIR = "api_ct_jobs"
 TOP_SHAP = 8
 MAX_PAGE = 500
+NOT_STORED = "Not stored: this assessment was saved before the API kept its explanation"
 CANDIDATES_HELP = (
     "JSON list of nodules: centres in world coordinates (mm) and optionally the diameter "
     'measured by the reader, e.g. [{"x": -80.5, "y": 42.0, "z": -150.25, "diameter_mm": 8}]. '
@@ -206,6 +210,34 @@ def assessment_out(a: Assessment, code: str) -> AssessmentOut:
         risk=_risk(a),
         risk_band=a.risk_band,
         model_version=a.model_version,
+    )
+
+
+def runs_of(model_version: str) -> dict[str, str]:
+    """``stage -> run`` from an assessment's ``model_version`` (``"clinical=a; fusion=b"``)."""
+    pairs = (part.split("=", 1) for part in model_version.split("; ") if "=" in part)
+    return {stage.strip(): run.strip() for stage, run in pairs}
+
+
+def assessment_response(request: Request, a: Assessment, code: str) -> ClinicalAssessmentResponse:
+    """An assessment as ``POST /api/predict/clinical`` answered it (its stored
+    ``details``); for one saved before details were stored, what its record holds, with
+    notes saying the rest was not stored."""
+    details = a.details
+    if details is None:
+        details = {
+            "risk_basis": "fused_risk" if a.fused_risk is not None else "clinical_risk",
+            "risk_band_note": None if a.risk_band is not None else NOT_STORED,
+            "plco_note": None if a.plco_risk is not None else NOT_STORED,
+            "plco_horizon_years": HORIZON_YEARS,
+            "plco_source": SOURCE,
+            "top_shap": [],
+            "shap_note": NOT_STORED,
+            "runs": runs_of(a.model_version),
+            "warnings": [],
+        }
+    return ClinicalAssessmentResponse(
+        assessment=assessment_out(a, code), **details, notice=_notice(request)
     )
 
 
@@ -366,6 +398,22 @@ def predict_clinical(
     risk = fused if fused is not None else clinical
     band = state.risk_bands.band(risk) if state.risk_bands is not None else None
     factors = pred.details.get("top_factors")
+    details = {
+        "risk_basis": "fused_risk" if fused is not None else "clinical_risk",
+        "risk_band_note": None if band is not None else state.risk_bands_note,
+        "risk_band_cutoffs": state.risk_bands.to_dict() if state.risk_bands is not None else None,
+        "plco_note": plco.get("note"),
+        "plco_horizon_years": plco["horizon_years"],
+        "plco_source": plco["source"],
+        "top_shap": [ShapValue(**f).model_dump() for f in factors or []],
+        "shap_note": None
+        if factors is not None
+        else "No SHAP values: explanations are off for the served clinical run "
+        "(serving.explain, or its training table is not available)",
+        "interpretation": pred.details.get("interpretation"),
+        "runs": runs,
+        "warnings": warnings,
+    }
 
     with Session(state.engine) as session:
         ref = patient_details_from_features(body.patient, body.features)
@@ -381,29 +429,12 @@ def predict_clinical(
             fused_risk=fused,
             risk_band=band,
             model_version="; ".join(f"{s}={r}" for s, r in runs.items()),
+            details=details,
         )
         session.add(assessment)
         session.commit()
         session.refresh(assessment)
-        out = assessment_out(assessment, patient.code)
-
-    return ClinicalAssessmentResponse(
-        assessment=out,
-        risk_basis="fused_risk" if fused is not None else "clinical_risk",
-        risk_band_note=None if band is not None else state.risk_bands_note,
-        plco_note=plco.get("note"),
-        plco_horizon_years=plco["horizon_years"],
-        plco_source=plco["source"],
-        top_shap=[ShapValue(**f) for f in factors or []],
-        shap_note=None
-        if factors is not None
-        else "No SHAP values: explanations are off for the served clinical run "
-        "(serving.explain, or its training table is not available)",
-        interpretation=pred.details.get("interpretation"),
-        runs=runs,
-        warnings=warnings,
-        notice=_notice(request),
-    )
+        return assessment_response(request, assessment, patient.code)
 
 
 def _fuse(
@@ -663,6 +694,23 @@ def assessments(
     return AssessmentsPage(
         items=items, total=total, limit=limit, offset=offset, notice=_notice(request)
     )
+
+
+@router.get(
+    "/assessments/{assessment_id}",
+    responses=error_responses(404, 422),
+    summary="An assessment as it was made: risks, band, notes and SHAP values",
+)
+def assessment_detail(
+    request: Request, assessment_id: Annotated[int, PathParam(ge=1)]
+) -> ClinicalAssessmentResponse:
+    with Session(_state(request).engine) as session:
+        row = session.exec(
+            select(Assessment, Patient.code).join(Patient).where(Assessment.id == assessment_id)
+        ).first()
+        if row is None:
+            raise APIError(404, f"No assessment with id {assessment_id}", "assessment_not_found")
+        return assessment_response(request, *row)
 
 
 def week_start(moment: datetime) -> date:

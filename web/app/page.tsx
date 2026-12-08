@@ -19,7 +19,7 @@ export default function DashboardPage() {
               </Link>
             </Button>
             <Button asChild>
-              <Link href="/assess">
+              <Link href="/assessments/new">
                 <ClipboardPlus aria-hidden /> New assessment
               </Link>
             </Button>

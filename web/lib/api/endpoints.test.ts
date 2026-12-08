@@ -32,6 +32,25 @@ describe("parseServedModels", () => {
     expect(models.ctReason).toBeNull()
   })
 
+  it("reads PLCOm2012's extra inputs as the API lists them (name, kind, categories)", () => {
+    const models = parseServedModels({
+      ...base,
+      models: {
+        clinical: {
+          available: true,
+          run: "run-a",
+          inputs: [{ name: "age", kind: "numeric", categories: [] }],
+          reference_inputs: [
+            { name: "bmi", kind: "numeric", categories: [] },
+            { name: "race_ethnicity", kind: "categorical", categories: ["white", "other"] },
+          ],
+        },
+      },
+    })
+    expect(models.clinicalReason).toBeNull()
+    expect(models.clinical?.reference_inputs.map((i) => i.name)).toEqual(["bmi", "race_ethnicity"])
+  })
+
   it("explains why a model is missing", () => {
     const models = parseServedModels({
       ...base,

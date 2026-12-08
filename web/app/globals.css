@@ -100,6 +100,10 @@
   --risk-intermediate-ink: #8a5a00;
   --risk-high-ink: #b42324;
   --risk-none-ink: #5c5c5c;
+  /* SHAP bars: red = associated with higher predicted risk, blue = with lower; the sign
+     and the side of zero say the same, so colour is never the only signal. */
+  --shap-higher: #dc3c3d;
+  --shap-lower: #257de0;
   --notice: oklch(0.97 0.05 85);
   --notice-foreground: oklch(0.38 0.08 70);
   --notice-border: oklch(0.86 0.1 85);
@@ -150,6 +154,8 @@
   --risk-intermediate-ink: #fbb315;
   --risk-high-ink: #f07071;
   --risk-none-ink: #b0b0b0;
+  --shap-higher: #dc3c3d;
+  --shap-lower: #338ced;
   --notice: oklch(0.28 0.05 80);
   --notice-foreground: oklch(0.9 0.08 85);
   --notice-border: oklch(0.45 0.08 80);
@@ -183,5 +189,22 @@
   /* CT slices: keep voxels square and sharp when scaled. */
   .pixelated {
     image-rendering: pixelated;
+  }
+}
+
+/* The risk gauge sweeps to its value on load; motion-reduce:animate-none turns it off. */
+@theme {
+  --animate-gauge-sweep: gauge-sweep 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-gauge-turn: gauge-turn 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
+
+  @keyframes gauge-sweep {
+    from {
+      stroke-dashoffset: 100;
+    }
+  }
+  @keyframes gauge-turn {
+    from {
+      transform: rotate(0deg);
+    }
   }
 }

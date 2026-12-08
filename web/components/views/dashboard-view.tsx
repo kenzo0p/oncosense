@@ -119,7 +119,7 @@ function RecentAssessments() {
         icon={ClipboardPlus}
         title="No assessments yet"
         description="Assess a patient from their clinical details, optionally with a CT score."
-        action={{ label: "New assessment", href: "/assess", icon: ClipboardPlus }}
+        action={{ label: "New assessment", href: "/assessments/new", icon: ClipboardPlus }}
       />
     )
   }
@@ -137,7 +137,12 @@ function RecentAssessments() {
         {items.map((a) => (
           <TableRow key={a.id}>
             <TableCell className="whitespace-nowrap text-muted-foreground">
-              {formatDateTime(a.created_at)}
+              <Link
+                href={`/assessments/${a.id}`}
+                className="underline-offset-4 hover:text-foreground hover:underline"
+              >
+                {formatDateTime(a.created_at)}
+              </Link>
             </TableCell>
             <TableCell>
               <Link
@@ -196,7 +201,7 @@ export function DashboardView() {
         icon={ClipboardPlus}
         title="Nothing recorded yet"
         description="Start with a clinical risk assessment, or upload a CT scan for nodule analysis. Results will appear here."
-        action={{ label: "New assessment", href: "/assess", icon: ClipboardPlus }}
+        action={{ label: "New assessment", href: "/assessments/new", icon: ClipboardPlus }}
         className="py-16"
       />
     )

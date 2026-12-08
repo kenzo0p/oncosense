@@ -52,7 +52,7 @@ export function PatientsView() {
         icon={ClipboardPlus}
         title="No patients yet"
         description="A patient is added the first time they are assessed or a CT scan is uploaded under their code."
-        action={{ label: "New assessment", href: "/assess", icon: ClipboardPlus }}
+        action={{ label: "New assessment", href: "/assessments/new", icon: ClipboardPlus }}
         className="py-16"
       />
     )

@@ -1,0 +1,285 @@
+"use client"
+
+import { useQuery } from "@tanstack/react-query"
+import { ClipboardPlus, FileQuestion, FileWarning, Info, ScanLine, UserRound } from "lucide-react"
+import Link from "next/link"
+
+import { ShapChart } from "@/components/charts"
+import { DataItem } from "@/components/metric"
+import { PageHeader } from "@/components/page-header"
+import { RiskComparison } from "@/components/assessment/risk-comparison"
+import { RiskGauge } from "@/components/assessment/risk-gauge"
+import { CardSkeleton, EmptyState, QueryError } from "@/components/states"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import { Skeleton } from "@/components/ui/skeleton"
+import { isApiError } from "@/lib/api/client"
+import type { ClinicalAssessmentResponse } from "@/lib/api/endpoints"
+import { assessmentQuery } from "@/lib/api/queries"
+import { formatDateTime, formatPercent, humanize } from "@/lib/format"
+import { FIELD_LABEL, groupInputs, storedPackYears } from "@/lib/intake"
+
+const SHAP_FALLBACK =
+  "SHAP values are in log-odds, relative to the average over the model's reference patients. They describe the model, not biology."
+
+function GaugeCard({ result }: { result: ClinicalAssessmentResponse }) {
+  const a = result.assessment
+  const fused = result.risk_basis === "fused_risk"
+  const label = fused ? "Fused clinical + CT risk" : "Clinical model risk"
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Predicted risk</CardTitle>
+        <CardDescription>
+          {fused
+            ? "The clinical risk fused with the CT score by the Stage 3 model."
+            : "The served clinical model's predicted probability."}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <RiskGauge
+          key={a.id}
+          risk={a.risk}
+          cutoffs={result.risk_band_cutoffs}
+          band={a.risk_band}
+          label={label}
+        />
+        {result.risk_band_note && (
+          <p className="text-xs text-muted-foreground">{result.risk_band_note}</p>
+        )}
+        {fused && (
+          <dl className="grid grid-cols-3 gap-3 border-t pt-4">
+            <DataItem label="Clinical">{formatPercent(a.clinical_risk)}</DataItem>
+            <DataItem label="CT score">{formatPercent(a.ct_score)}</DataItem>
+            <DataItem label="Fused">{formatPercent(a.fused_risk)}</DataItem>
+          </dl>
+        )}
+      </CardContent>
+      {result.risk_band_cutoffs && (
+        <CardFooter className="border-t text-xs text-muted-foreground">
+          Band cut-offs: {result.risk_band_cutoffs.source}
+        </CardFooter>
+      )}
+    </Card>
+  )
+}
+
+function ShapCard({ result }: { result: ClinicalAssessmentResponse }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>What the clinical model weighed most</CardTitle>
+        <CardDescription>
+          Inputs sorted by the size of their SHAP value for this patient. Red bars are associated
+          with higher predicted risk, blue bars with lower predicted risk.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {result.top_shap.length > 0 ? (
+          <ShapChart values={result.top_shap} unit={result.shap_unit} />
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            {result.shap_note ?? "No SHAP values were returned for this assessment."}
+          </p>
+        )}
+      </CardContent>
+      <CardFooter className="gap-2 border-t text-xs text-muted-foreground">
+        <Info className="size-3.5 shrink-0" aria-hidden />
+        {result.interpretation ?? SHAP_FALLBACK}
+      </CardFooter>
+    </Card>
+  )
+}
+
+function InputsCard({ result }: { result: ClinicalAssessmentResponse }) {
+  const a = result.assessment
+  const features = (a.inputs.features ?? {}) as Record<string, unknown>
+  const groups = groupInputs(features)
+  const pack = storedPackYears(features)
+  const ctJob = typeof a.inputs.ct_job_id === "string" ? a.inputs.ct_job_id : null
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Inputs</CardTitle>
+        <CardDescription>What was sent to the model for this assessment.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        {groups.length === 0 && (
+          <p className="text-sm text-muted-foreground">No clinical inputs were stored.</p>
+        )}
+        {groups.map((group) => (
+          <section key={group.title} className="space-y-2">
+            <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+              {group.title}
+            </h3>
+            <dl className="divide-y rounded-lg border text-sm">
+              {group.items.map((item) => (
+                <div key={item.name} className="flex justify-between gap-4 px-3 py-2">
+                  <dt className="text-muted-foreground">{item.label}</dt>
+                  <dd className="text-right font-medium">{item.value}</dd>
+                </div>
+              ))}
+              {group.title === "Smoking history" && pack !== null && (
+                <div className="flex justify-between gap-4 px-3 py-2">
+                  <dt className="text-muted-foreground">{FIELD_LABEL.pack_years} (derived)</dt>
+                  <dd className="text-right font-medium tabular-nums">{pack.toFixed(1)}</dd>
+                </div>
+              )}
+            </dl>
+          </section>
+        ))}
+        <section className="space-y-2">
+          <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+            Models
+          </h3>
+          <dl className="divide-y rounded-lg border text-sm">
+            {Object.entries(result.runs).map(([stage, run]) => (
+              <div key={stage} className="flex justify-between gap-4 px-3 py-2">
+                <dt className="text-muted-foreground">{humanize(stage)}</dt>
+                <dd className="truncate text-right font-mono text-xs leading-5">{run}</dd>
+              </div>
+            ))}
+            <div className="flex justify-between gap-4 px-3 py-2">
+              <dt className="text-muted-foreground">CT analysis</dt>
+              <dd className="text-right">
+                {ctJob ? (
+                  <Link href={`/ct?job=${ctJob}`} className="underline underline-offset-4">
+                    {ctJob.slice(0, 8)}…
+                  </Link>
+                ) : (
+                  "None"
+                )}
+              </dd>
+            </div>
+          </dl>
+        </section>
+      </CardContent>
+    </Card>
+  )
+}
+
+function ResultSkeleton() {
+  return (
+    <div className="space-y-6" aria-busy="true" aria-label="Loading the assessment">
+      <div className="space-y-2">
+        <Skeleton className="h-7 w-64" />
+        <Skeleton className="h-4 w-96 max-w-full" />
+      </div>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <CardSkeleton chart />
+        <CardSkeleton lines={5} />
+      </div>
+      <CardSkeleton chart />
+    </div>
+  )
+}
+
+/** `/assessments/[id]`: one saved assessment, as the API answered it. */
+export function AssessmentResultView({ id }: { id: number }) {
+  const query = useQuery(assessmentQuery(id))
+
+  if (query.isPending) return <ResultSkeleton />
+  if (query.isError) {
+    if (isApiError(query.error) && query.error.status === 404) {
+      return (
+        <EmptyState
+          icon={FileQuestion}
+          title={`No assessment #${id}`}
+          description="It may have been made against another database. Start a new assessment, or find the patient in the list."
+          action={{ label: "New assessment", href: "/assessments/new", icon: ClipboardPlus }}
+        />
+      )
+    }
+    return (
+      <QueryError
+        error={query.error}
+        title="Could not load this assessment"
+        onRetry={() => query.refetch()}
+      />
+    )
+  }
+
+  const result = query.data
+  const a = result.assessment
+  const code = encodeURIComponent(a.patient_code)
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={`Assessment #${a.id}`}
+        description={
+          <>
+            Patient{" "}
+            <Link
+              href={`/patients/${a.patient_id}`}
+              className="font-medium text-foreground underline-offset-4 hover:underline"
+            >
+              {a.patient_code}
+            </Link>{" "}
+            · {formatDateTime(a.created_at)}
+          </>
+        }
+        actions={
+          <>
+            <Button asChild variant="outline">
+              <Link href={`/patients/${a.patient_id}`}>
+                <UserRound aria-hidden /> Patient record
+              </Link>
+            </Button>
+            <Button asChild variant="outline">
+              <Link href={`/assessments/new?patient=${code}`}>
+                <ClipboardPlus aria-hidden /> Assess again
+              </Link>
+            </Button>
+            <Button asChild>
+              <Link href={`/ct?patient=${code}`}>
+                <ScanLine aria-hidden /> Add CT scan
+              </Link>
+            </Button>
+          </>
+        }
+      />
+
+      {result.warnings.length > 0 && (
+        <Alert>
+          <FileWarning aria-hidden />
+          <AlertTitle>Notes from the API</AlertTitle>
+          <AlertDescription>
+            <ul className="list-disc space-y-1 pl-4">
+              {result.warnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      <div className="grid items-start gap-6 lg:grid-cols-2">
+        <GaugeCard result={result} />
+        <RiskComparison
+          clinical={a.clinical_risk}
+          plco={a.plco_risk}
+          plcoNote={result.plco_note}
+          horizonYears={result.plco_horizon_years}
+          fused={result.risk_basis === "fused_risk"}
+        />
+      </div>
+
+      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <ShapCard result={result} />
+        <InputsCard result={result} />
+      </div>
+
+      <p className="text-xs text-muted-foreground">
+        {result.disclaimer} PLCOm2012 source: {result.plco_source}
+      </p>
+    </div>
+  )
+}

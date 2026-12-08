@@ -154,10 +154,19 @@ class AssessmentsPage(Page):
     items: list[AssessmentOut]
 
 
+class RiskBandCutoffs(BaseModel):
+    low_below: float
+    high_from: float
+    source: str
+
+
 class ClinicalAssessmentResponse(Envelope):
     assessment: AssessmentOut
     risk_basis: Literal["fused_risk", "clinical_risk"]
     risk_band_note: str | None  # why risk_band is null
+    # The cut-offs risk_band was given with (low below low_below, high from high_from);
+    # null when no bands were set, or for an assessment saved before they were stored.
+    risk_band_cutoffs: RiskBandCutoffs | None = None
     plco_note: str | None  # why plco_risk is null
     plco_horizon_years: int
     plco_source: str
@@ -253,12 +262,6 @@ class RiskBandCounts(BaseModel):
     intermediate: int = 0
     high: int = 0
     unbanded: int = 0  # assessed while no risk bands were set
-
-
-class RiskBandCutoffs(BaseModel):
-    low_below: float
-    high_from: float
-    source: str
 
 
 class WeekCount(BaseModel):

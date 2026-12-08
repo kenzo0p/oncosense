@@ -578,6 +578,7 @@ schema is at http://127.0.0.1:8000/openapi.json.
 | `GET /api/ct/jobs/{id}/slices?nodule=1&plane=axial` | every slice of the nodule's patch (base64 grey PNG) and the matching Grad-CAM heatmaps (RGBA PNG, same size, alpha = the map) |
 | `GET /api/patients`, `GET /api/patients/{id}` | patients with their latest assessment; one patient with all assessments and CT jobs |
 | `GET /api/assessments?limit&offset&risk_band&patient_id` | assessments, newest first |
+| `GET /api/assessments/{id}` | one assessment as `POST /api/predict/clinical` answered it: its notes, SHAP values and the band cut-offs are stored with it (an older database gets the new column at start-up) |
 | `GET /api/stats?weeks=12` | counts per risk band, assessments per week, mean risks, CT jobs per status |
 | `GET /api/model/metrics` | each served run's saved test AUC (95% CI), Brier score, ROC points and calibration points (binned as its calibration plot) |
 

@@ -4,7 +4,7 @@
  */
 import { z } from "zod"
 
-import { CODE_RULE, PATIENT_CODE } from "@/lib/assessment-form"
+import { CODE_RULE, PATIENT_CODE } from "@/lib/intake"
 
 export interface NoduleRow {
   x: string

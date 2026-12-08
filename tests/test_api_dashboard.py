@@ -21,6 +21,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import pytest
+import sqlalchemy as sa
 from fastapi.testclient import TestClient
 from PIL import Image
 from sklearn.calibration import calibration_curve
@@ -28,12 +29,14 @@ from sklearn.metrics import roc_auc_score
 from sqlmodel import Session, select
 
 from api.dashboard import (
+    NOT_STORED,
     TOP_SHAP,
     patient_details_from_features,
+    runs_of,
     setup_dashboard,
     weekly_counts,
 )
-from api.db import CTJob, Patient
+from api.db import Assessment, CTJob, Patient, add_missing_columns, make_engine
 from api.main import create_app
 from api.schemas import CODE_RULE, PatientRef
 from api.settings import Settings
@@ -406,6 +409,62 @@ def test_a_clinical_assessment_is_saved_with_its_band_and_top_8_shap_values(api)
     assert stored["assessments"] == [a]
 
 
+def test_an_assessment_reads_back_as_it_was_answered(api):
+    made = assess(api, code="PT-READ", m9=2.0).json()
+    assert made["risk_band_cutoffs"] == BANDS  # the cut-offs its band was given with
+    read = api.get(f"/api/assessments/{made['assessment']['id']}")
+    assert read.status_code == 200, read.text
+    assert read.json() == made
+    assert len(read.json()["top_shap"]) == TOP_SHAP
+
+
+def test_an_unknown_assessment_is_404_and_ids_are_checked(api):
+    r = api.get("/api/assessments/99")
+    assert r.status_code == 404 and r.json()["code"] == "assessment_not_found"
+    assert api.get("/api/assessments/0").status_code == 422
+    assert api.get("/api/assessments/abc").status_code == 422
+
+
+def test_an_assessment_saved_without_details_reads_back_with_notes(api):
+    a = assess(api, code="PT-OLD").json()["assessment"]
+    with Session(api.app.state.dashboard.engine) as session:
+        row = session.get(Assessment, a["id"])
+        row.details = None  # as saved before details were stored
+        session.add(row)
+        session.commit()
+    body = api.get(f"/api/assessments/{a['id']}").json()
+    assert body["assessment"] == a
+    assert body["risk_basis"] == "clinical_risk" and body["runs"] == {"clinical": RUNS["clinical"]}
+    assert body["top_shap"] == [] and body["shap_note"] == NOT_STORED
+    assert body["risk_band_cutoffs"] is None and body["warnings"] == []
+    assert body["plco_horizon_years"] == 6 and body["plco_source"]
+
+
+def test_runs_come_back_from_the_model_version():
+    assert runs_of("clinical=a_1; ctnodule=b=2; fusion=c") == {
+        "clinical": "a_1",
+        "ctnodule": "b=2",
+        "fusion": "c",
+    }
+    assert runs_of("") == {}
+
+
+def test_an_older_database_gets_the_new_columns(tmp_path):
+    engine = make_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    with Session(engine) as session:
+        session.add(Patient(code="P1"))
+        session.flush()
+        session.add(Assessment(patient_id=1, inputs={}, clinical_risk=0.1, model_version="m"))
+        session.commit()
+    with engine.begin() as connection:  # the table as it was before the column existed
+        connection.execute(sa.text("ALTER TABLE assessment DROP COLUMN details"))
+    assert add_missing_columns(engine) == ["assessment.details"]
+    assert add_missing_columns(engine) == []
+    with Session(engine) as session:
+        row = session.exec(select(Assessment)).one()
+        assert row.details is None and row.clinical_risk == pytest.approx(0.1)
+
+
 def test_risk_bands_follow_the_configured_cut_offs(api):
     low = assess(api, **dict.fromkeys(NUMERIC, -1.0)).json()["assessment"]
     mid = assess(api, **dict.fromkeys(NUMERIC, 0.05), age=60, sex=None).json()["assessment"]
@@ -419,8 +478,10 @@ def test_without_risk_bands_the_band_is_null_with_a_note(tmp_path):
     models = served(tmp_path)
     with TestClient(create_app(cfg, settings=settings(), load=lambda c: models)) as client:
         body = assess(client).json()
-        assert body["assessment"]["risk_band"] is None
+        assert body["assessment"]["risk_band"] is None and body["risk_band_cutoffs"] is None
         assert "not set" in body["risk_band_note"]
+        read = client.get(f"/api/assessments/{body['assessment']['id']}").json()
+        assert read == body
         stats = client.get("/api/stats").json()
         assert stats["risk_band_counts"]["unbanded"] == 1
         assert stats["risk_band_cutoffs"] is None and "not set" in stats["risk_band_note"]

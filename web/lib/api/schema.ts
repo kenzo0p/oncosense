@@ -123,6 +123,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assessments/{assessment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An assessment as it was made: risks, band, notes and SHAP values */
+        get: operations["assessment_detail_api_assessments__assessment_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/stats": {
         parameters: {
             query?: never;
@@ -483,6 +500,7 @@ export interface components {
             risk_basis: "fused_risk" | "clinical_risk";
             /** Risk Band Note */
             risk_band_note: string | null;
+            risk_band_cutoffs?: components["schemas"]["RiskBandCutoffs"] | null;
             /** Plco Note */
             plco_note: string | null;
             /** Plco Horizon Years */
@@ -1438,6 +1456,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AssessmentsPage"];
+                };
+            };
+            /** @description Invalid request (validation_error) or input the model cannot take */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    assessment_detail_api_assessments__assessment_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assessment_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClinicalAssessmentResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Invalid request (validation_error) or input the model cannot take */

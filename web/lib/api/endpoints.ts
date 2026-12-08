@@ -19,6 +19,7 @@ export type Nodule = Schemas["NoduleOut"]
 export type Slices = Schemas["SlicesResponse"]
 export type ModelMetrics = Schemas["ModelMetricsResponse"]
 export type StageMetrics = Schemas["StageMetrics"]
+export type RiskBandCutoffs = Schemas["RiskBandCutoffs"]
 export type RiskBand = NonNullable<Assessment["risk_band"]>
 export type RiskBandFilter = RiskBand | "unbanded"
 export type Plane = Slices["plane"]
@@ -47,7 +48,7 @@ const clinicalModel = z.object({
   run: z.string(),
   model_type: z.string().nullish(),
   inputs: z.array(clinicalInput),
-  reference_inputs: z.array(z.string()).default([]),
+  reference_inputs: z.array(clinicalInput).default([]),
   reference_model: referenceModel,
 })
 const ctNoduleModel = z.object({
@@ -143,6 +144,13 @@ export const api = {
 
   patient: (id: number, signal?: AbortSignal) =>
     request<PatientDetail>("/api/patients/{patient_id}", { params: { patient_id: id }, signal }),
+
+  /** One assessment as `predictClinical` answered it (risks, notes, SHAP values). */
+  assessment: (id: number, signal?: AbortSignal) =>
+    request<ClinicalAssessmentResponse>("/api/assessments/{assessment_id}", {
+      params: { assessment_id: id },
+      signal,
+    }),
 
   predictClinical: (body: ClinicalAssessmentRequest) =>
     request<ClinicalAssessmentResponse>("/api/predict/clinical", { method: "POST", json: body }),

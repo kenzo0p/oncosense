@@ -79,7 +79,7 @@ export function PatientDetailView({ id }: { id: number }) {
               </Link>
             </Button>
             <Button asChild>
-              <Link href={`/assess?patient=${code}`}>
+              <Link href={`/assessments/new?patient=${code}`}>
                 <ClipboardPlus aria-hidden /> New assessment
               </Link>
             </Button>
@@ -135,7 +135,7 @@ export function PatientDetailView({ id }: { id: number }) {
                 title="No assessments yet"
                 action={{
                   label: "New assessment",
-                  href: `/assess?patient=${code}`,
+                  href: `/assessments/new?patient=${code}`,
                   icon: ClipboardPlus,
                 }}
               />
@@ -156,7 +156,12 @@ export function PatientDetailView({ id }: { id: number }) {
                   {newestFirst.map((a) => (
                     <TableRow key={a.id}>
                       <TableCell className="whitespace-nowrap text-muted-foreground">
-                        {formatDateTime(a.created_at)}
+                        <Link
+                          href={`/assessments/${a.id}`}
+                          className="underline-offset-4 hover:text-foreground hover:underline"
+                        >
+                          {formatDateTime(a.created_at)}
+                        </Link>
                       </TableCell>
                       <TableCell>
                         <RiskBadge risk={a.risk} band={a.risk_band} />

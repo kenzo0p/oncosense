@@ -8,6 +8,9 @@ Uploaded scans are not stored: a CT job keeps only its results (and, in the CT j
 folder, each nodule's patch and Grad-CAM map).
 
 Times are UTC.
+
+Tables are created when missing; a nullable column added to a model later is added to an
+existing database too (:func:`add_missing_columns`), so an older database keeps working.
 """
 
 from __future__ import annotations
@@ -16,7 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import JSON, Column, event
+from sqlalchemy import JSON, Column, event, inspect, text
 from sqlalchemy.engine import Engine, make_url
 from sqlmodel import Field, Session, SQLModel, create_engine
 
@@ -53,6 +56,10 @@ class Assessment(SQLModel, table=True):
     fused_risk: float | None = None
     risk_band: str | None = Field(default=None, index=True)
     model_version: str
+    # What the API answered besides the numbers above (notes, SHAP values, band cut-offs,
+    # runs, warnings), so the assessment can be shown again as it was made. Null for
+    # assessments saved before this column existed.
+    details: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON))
 
 
 class CTJob(SQLModel, table=True):
@@ -85,7 +92,39 @@ def make_engine(url: str) -> Engine:
     if parsed.get_backend_name() == "sqlite":
         event.listen(engine, "connect", _sqlite_foreign_keys)
     SQLModel.metadata.create_all(engine)
+    add_missing_columns(engine)
     return engine
+
+
+def add_missing_columns(engine: Engine) -> list[str]:
+    """Add the models' nullable columns that an existing database's tables lack (as
+    ``table.column``, returned). ``create_all`` only creates missing tables. A missing
+    column that is not nullable cannot be added to rows that exist: that raises."""
+    existing = inspect(engine)
+    added = []
+    with engine.begin() as connection:
+        for table in SQLModel.metadata.sorted_tables:
+            if not existing.has_table(table.name):
+                continue
+            have = {c["name"] for c in existing.get_columns(table.name)}
+            for column in table.columns:
+                if column.name in have:
+                    continue
+                if not column.nullable:
+                    raise RuntimeError(
+                        f"The database's {table.name} table has no {column.name} column, "
+                        "which cannot be null: move the old database aside"
+                    )
+                kind = column.type.compile(dialect=engine.dialect)
+                preparer = engine.dialect.identifier_preparer
+                connection.execute(
+                    text(
+                        f"ALTER TABLE {preparer.quote(table.name)} "
+                        f"ADD COLUMN {preparer.quote(column.name)} {kind}"
+                    )
+                )
+                added.append(f"{table.name}.{column.name}")
+    return added
 
 
 def fail_unfinished_jobs(engine: Engine) -> int:
