@@ -12,6 +12,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { useHydrated } from "@/hooks/use-hydrated"
 import { API_URL } from "@/lib/api/client"
 import { healthQuery } from "@/lib/api/queries"
 
@@ -24,7 +25,9 @@ const STAGE: Record<string, string> = {
 
 export function ServedModels() {
   const query = useQuery(healthQuery())
-  if (query.isPending) return <TableSkeleton rows={4} columns={3} />
+  // The shell fetches the health check too, often before this hydrates.
+  const hydrated = useHydrated()
+  if (!hydrated || query.isPending) return <TableSkeleton rows={4} columns={3} />
   if (query.isError)
     return (
       <QueryError

@@ -1,7 +1,7 @@
 /** TanStack Query keys and options for every API read, in one place. */
 import { queryOptions } from "@tanstack/react-query"
 
-import { api, type CTJob, type Plane, type RiskBandFilter } from "./endpoints"
+import { api, type CTJob, type PatientsParams, type Plane, type RiskBandFilter } from "./endpoints"
 
 export const keys = {
   health: ["health"] as const,
@@ -48,7 +48,7 @@ export const assessmentsQuery = (
     queryFn: ({ signal }) => api.assessments(q, signal),
   })
 
-export const patientsQuery = (q: { limit?: number; offset?: number } = {}) =>
+export const patientsQuery = (q: PatientsParams = {}) =>
   queryOptions({
     queryKey: keys.patients(q),
     queryFn: ({ signal }) => api.patients(q, signal),

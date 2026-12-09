@@ -42,3 +42,9 @@ next-env.d.ts
 
 # keep the example settings
 !.env.example
+
+# e2e (playwright.config.ts)
+/.next-e2e/
+/test-results/
+/playwright-report/
+/blob-report/

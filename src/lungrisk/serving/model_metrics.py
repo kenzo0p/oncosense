@@ -11,7 +11,11 @@ No torch, xgboost or shap. Tests in ``tests/test_api_dashboard.py``.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
+
+import yaml
 
 from lungrisk.common.metrics import calibration_points, roc_points
 from lungrisk.common.predictions import PROB_COL, SPLIT_COL, TEST
@@ -28,7 +32,62 @@ STAGE_LABEL = {
 # The metrics.json entry of each stage's held-out test patients. A nodule run is scored
 # per patient there (its highest nodule), as its prediction file and Stage 3 use it.
 TEST_ENTRY = {"clinical": "test", "ct": "test", NODULE_STAGE: "test_patient", "fusion": "test"}
+# Why a run's numbers only test the pipeline: they come from synthetic data.
+SYNTHETIC_COHORT = (
+    "Synthetic cohort (make synthetic-clinical): made-up patients with outcomes drawn from "
+    "PLCOm2012. A test of the pipeline, not a result."
+)
+SYNTHETIC_DEMO = (
+    "Synthetic demo (make demo): made-up patients and scans. A test of the pipeline, not a result."
+)
+DEMO_DIR = ("data", "demo")  # everything the demo writes is under data/demo (lungrisk.demo)
+
 SAVED = ("auc", "auc_ci_low", "auc_ci_high", "ci_level", "n_bootstrap", "brier", "n", "n_positive")
+
+
+def _reports_dir(config: Mapping[str, Any]) -> Path:
+    return Path(str((config.get("paths") or {}).get("reports_dir") or "reports"))
+
+
+def synthetic_reason(
+    config: Mapping[str, Any], run_dir: Path, *, follow_inputs: bool = True
+) -> str | None:
+    """Why a run is a pipeline test on synthetic data (``None`` if it is not one).
+
+    From the run's saved config: ``data.source: synthetic`` (the synthetic cohort), or
+    runs written under ``data/demo`` (the synthetic demo). A fusion run is one too when
+    a run it took predictions from is (``inputs`` of its ``artifacts.json``, files named
+    ``<run>_<stage>.csv``). Input runs that cannot be found are not guessed at.
+    """
+    data = config.get("data") or {}
+    if isinstance(data, Mapping) and data.get("source") == "synthetic":
+        return SYNTHETIC_COHORT
+    reports_dir = _reports_dir(config)
+    if reports_dir.parts[:2] == DEMO_DIR:
+        return SYNTHETIC_DEMO
+    if not follow_inputs:
+        return None
+    artifacts = run_dir / "artifacts.json"
+    if not artifacts.is_file():
+        return None
+    try:
+        inputs = json.loads(artifacts.read_text(encoding="utf-8")).get("inputs") or {}
+    except (json.JSONDecodeError, AttributeError):
+        return None
+    for input_stage, path in inputs.items() if isinstance(inputs, Mapping) else []:
+        name = Path(str(path)).name
+        suffix = f"_{input_stage}.csv"
+        if not name.endswith(suffix):
+            continue
+        input_dir = reports_dir / "runs" / name[: -len(suffix)]
+        config_path = input_dir / "config.yaml"
+        if not config_path.is_file():
+            continue
+        input_config = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        reason = synthetic_reason(input_config, input_dir, follow_inputs=False)
+        if reason is not None:
+            return f"Built on {input_stage} predictions of a run on synthetic data. {reason}"
+    return None
 
 
 def stage_metrics(run: StageRun, stage: str) -> dict[str, Any]:
@@ -64,6 +123,9 @@ def stage_metrics(run: StageRun, stage: str) -> dict[str, Any]:
         "calibration_bins": n_bins,
         "auc_difference": None,
     }
+    reason = synthetic_reason(run.config, run.run_dir)
+    out["pipeline_test"] = reason is not None
+    out["pipeline_test_reason"] = reason
     diff = metrics.get("auc_difference")
     if stage == "fusion" and isinstance(diff, dict) and isinstance(diff.get("test"), dict):
         out["auc_difference"] = diff["test"]

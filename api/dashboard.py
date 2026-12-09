@@ -37,7 +37,9 @@ from fastapi import APIRouter, BackgroundTasks, File, Form, Query, Request, Uplo
 from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
 from pydantic import TypeAdapter, ValidationError
+from sqlalchemy import case
 from sqlalchemy.engine import Engine
+from sqlalchemy.orm import aliased
 from sqlmodel import Session, col, func, select
 
 from api.ct_jobs import load_nodule_arrays, nodule_file, run_ct_job
@@ -601,41 +603,80 @@ def ct_job_slices(
     )
 
 
-@router.get("/patients", responses=error_responses(422), summary="Patients, newest first")
+PatientSort = Literal["added", "code", "age", "sex", "last_assessment", "last_risk", "risk_band"]
+BAND_ORDER = {"low": 1, "intermediate": 2, "high": 3}
+
+
+@router.get(
+    "/patients",
+    responses=error_responses(422),
+    summary="Patients: searched by code, sorted (newest first by default), a page at a time",
+)
 def patients(
     request: Request,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    q: Annotated[
+        str | None,
+        Query(max_length=64, description="Only codes containing this text (case ignored)"),
+    ] = None,
+    sort: Annotated[
+        PatientSort,
+        Query(description="added, code, age, sex, or the latest assessment's date, risk or band"),
+    ] = "added",
+    order: Annotated[Literal["asc", "desc"], Query()] = "desc",
 ) -> PatientsPage:
+    # Each patient with their latest assessment (by id) and their number of assessments.
+    per_patient = (
+        select(
+            col(Assessment.patient_id).label("patient_id"),
+            func.max(Assessment.id).label("latest_id"),
+            func.count().label("n"),
+        )
+        .group_by(col(Assessment.patient_id))
+        .subquery()
+    )
+    latest = aliased(Assessment)
+    risk = func.coalesce(latest.fused_risk, latest.clinical_risk)
+    band = case(
+        *[(latest.risk_band == name, rank) for name, rank in BAND_ORDER.items()], else_=None
+    )
+    key = {
+        "added": col(Patient.id),
+        "code": func.lower(Patient.code),
+        "age": col(Patient.age),
+        "sex": col(Patient.sex),
+        "last_assessment": latest.created_at,
+        "last_risk": risk,
+        "risk_band": band,
+    }[sort]
+    where = []
+    if q is not None and q.strip():
+        where.append(func.lower(Patient.code).contains(q.strip().lower(), autoescape=True))
+
     with Session(_state(request).engine) as session:
-        total = session.exec(select(func.count()).select_from(Patient)).one()
-        page = session.exec(
-            select(Patient).order_by(col(Patient.id).desc()).offset(offset).limit(limit)
+        total = session.exec(select(func.count()).select_from(Patient).where(*where)).one()
+        rows = session.exec(
+            select(Patient, latest, per_patient.c.n)
+            .outerjoin(per_patient, per_patient.c.patient_id == Patient.id)
+            .outerjoin(latest, latest.id == per_patient.c.latest_id)
+            .where(*where)
+            # Missing values last in either order; ties newest first.
+            .order_by(key.is_(None), key.asc() if order == "asc" else key.desc())
+            .order_by(col(Patient.id).desc())
+            .offset(offset)
+            .limit(limit)
         ).all()
-        ids = [p.id for p in page]
-        latest: dict[int, Assessment] = {}
-        counts: dict[int, int] = dict.fromkeys(ids, 0)
-        if ids:
-            rows = session.exec(
-                select(Assessment)
-                .where(col(Assessment.patient_id).in_(ids))
-                .order_by(col(Assessment.id).desc())
-            ).all()
-            for a in rows:
-                counts[a.patient_id] += 1
-                latest.setdefault(a.patient_id, a)
-        items = []
-        for p in page:
-            last = latest.get(p.id)
-            items.append(
-                PatientSummary(
-                    **patient_out(p).model_dump(),
-                    n_assessments=counts[p.id],
-                    last_assessment_at=as_utc(last.created_at) if last else None,
-                    last_risk=_risk(last) if last else None,
-                    last_risk_band=last.risk_band if last else None,
-                )
+        items = [
+            PatientSummary(
+                **patient_out(p).model_dump(),
+                n_assessments=n or 0,
+                last_assessment_at=as_utc(last.created_at) if last else None,
+                last_risk=_risk(last) if last else None,
+                last_risk_band=last.risk_band if last else None,
             )
+            for p, last, n in rows
+        ]
     return PatientsPage(
         items=items, total=total, limit=limit, offset=offset, notice=_notice(request)
     )

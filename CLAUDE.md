@@ -76,13 +76,15 @@ make explain-nodules # Grad-CAM for the 3D nodule model + randomised-weights che
 make report    # scripts/make_report_figures.py: tables + figures in reports/ from saved runs
 make api       # uvicorn api.main:app --reload (serves configs/serving.yaml runs)
 make app       # streamlit run app/streamlit_app.py (client of the API)
-make docker    # docker compose up --build (API + app; data/models/reports mounted read-only)
+make docker    # docker compose up --build: API :8000 + dashboard :3000 (data/models/reports
+               # mounted read-only; Streamlit only with --profile streamlit)
 make demo      # SYNTHETIC demo: made-up patients/scans, Stages 1-3, all in data/demo/
 make demo-api  # serve the demo (configs/serving_demo.yaml: notice on every answer)
 make demo-clean  # rm -rf data/demo
 make web       # Next.js dashboard on :3000 (make web-install first; client of make api)
 make web-api-types  # regenerate web/lib/api/schema.ts after changing the API
 make web-check # dashboard lint + format + typecheck + vitest + build
+make web-e2e   # Playwright e2e on the synthetic demo (make demo; own servers, data/demo/e2e)
 ```
 
 The Makefile uses `.venv/bin/python` when it exists. Python 3.11 only.

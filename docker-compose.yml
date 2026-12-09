@@ -1,7 +1,8 @@
-# LungRisk: the API and the Streamlit app. Research prototype, not for clinical use.
+# LungRisk: the API and the Next.js dashboard. Research prototype, not for clinical use.
 #
 #   docker compose up --build
-#   API:  http://127.0.0.1:8000/docs     App: http://127.0.0.1:8501
+#   API:  http://127.0.0.1:8000/docs     Dashboard: http://localhost:3000
+#   docker compose --profile streamlit up --build    (also the Streamlit app on :8501)
 #
 # Serves the runs named in configs/serving.yaml (or LUNGRISK_SERVING_CONFIG). Run files
 # record relative paths (models/..., data/...), so the project's data/, models/ and
@@ -34,8 +35,22 @@ services:
       retries: 5
       start_period: 300s # the CT workers load torch and verify their runs first
 
+  web:
+    build:
+      context: ./web
+      args:
+        # The API as the user's browser reaches it (inlined into the dashboard at build time).
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    image: lungrisk-web:latest
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"
+
   app:
     image: lungrisk:latest
+    profiles: ["streamlit"]
     depends_on:
       api:
         condition: service_healthy

@@ -79,7 +79,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Patients, newest first */
+        /** Patients: searched by code, sorted (newest first by default), a page at a time */
         get: operations["patients_api_patients_get"];
         put?: never;
         post?: never;
@@ -1080,6 +1080,13 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
+            /**
+             * Pipeline Test
+             * @default false
+             */
+            pipeline_test: boolean;
+            /** Pipeline Test Reason */
+            pipeline_test_reason?: string | null;
         };
         /** StageStatusOut */
         StageStatusOut: {
@@ -1367,6 +1374,11 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
+                /** @description Only codes containing this text (case ignored) */
+                q?: string | null;
+                /** @description added, code, age, sex, or the latest assessment's date, risk or band */
+                sort?: "added" | "code" | "age" | "sex" | "last_assessment" | "last_risk" | "risk_band";
+                order?: "asc" | "desc";
             };
             header?: never;
             path?: never;

@@ -809,6 +809,44 @@ def test_patients_list_with_their_latest_assessment(api):
     assert detail["ct_jobs"][0]["stage"] == "ctnodule"
 
 
+def test_patients_are_searched_by_code(api):
+    for code in ("ab-1", "AB_2", "cd-3", "xy9"):
+        assert assess(api, code=code).status_code == 200
+    found = api.get("/api/patients", params={"q": " ab "}).json()
+    assert found["total"] == 2 and {p["code"] for p in found["items"]} == {"ab-1", "AB_2"}
+    # LIKE wildcards in the search are taken literally.
+    assert [p["code"] for p in api.get("/api/patients", params={"q": "_"}).json()["items"]] == [
+        "AB_2"
+    ]
+    assert api.get("/api/patients", params={"q": "%"}).json()["total"] == 0
+    empty = api.get("/api/patients", params={"q": "zz"}).json()
+    assert empty["items"] == [] and empty["total"] == 0
+    assert api.get("/api/patients", params={"q": "  "}).json()["total"] == 4
+    assert api.get("/api/patients", params={"q": "a" * 65}).status_code == 422
+
+
+def test_patients_are_sorted_with_missing_values_last(api):
+    low = assess(api, code="b-low", **dict.fromkeys(NUMERIC, -1.0)).json()["assessment"]
+    high = assess(api, code="a-high", m9=3.0).json()["assessment"]
+    upload(api, patient_code="c-none")
+    assert low["risk"] < high["risk"]
+
+    def codes(**params):
+        return [p["code"] for p in api.get("/api/patients", params=params).json()["items"]]
+
+    assert codes() == ["c-none", "a-high", "b-low"]
+    assert codes(sort="code", order="asc") == ["a-high", "b-low", "c-none"]
+    assert codes(sort="code") == ["c-none", "b-low", "a-high"]
+    assert codes(sort="last_risk") == ["a-high", "b-low", "c-none"]
+    assert codes(sort="last_risk", order="asc") == ["b-low", "a-high", "c-none"]
+    assert codes(sort="last_assessment") == ["a-high", "b-low", "c-none"]
+    assert codes(sort="risk_band")[-1] == "c-none"
+    assert codes(sort="risk_band", order="asc")[-1] == "c-none"
+    assert codes(sort="code", order="asc", limit=1, offset=1) == ["b-low"]
+    for params in ({"sort": "name"}, {"order": "up"}):
+        assert api.get("/api/patients", params=params).status_code == 422
+
+
 def test_assessments_are_paged_and_filtered(api):
     for i in range(5):
         assess(api, code=f"P{i}", **dict.fromkeys(NUMERIC, -1.0 if i % 2 else 2.0))
@@ -892,6 +930,7 @@ def test_model_metrics_are_the_saved_test_metrics_with_curves(api):
         assert [p["mean_predicted"] for p in m["calibration"]] == pytest.approx(list(mean))
         assert sum(p["count"] for p in m["calibration"]) == len(test)
         assert m["calibration_bins"] == 5 and m["split"] == "test" and m["unit"] == "patient"
+        assert m["pipeline_test"] is False and m["pipeline_test_reason"] is None
     assert stages["fusion"]["auc_difference"]["fusion_minus_clinical"]["delta"] == 0.05
     assert stages["clinical"]["auc_difference"] is None
 

@@ -321,6 +321,9 @@ class StageMetrics(BaseModel):
     calibration: list[CalibrationPoint] = []
     calibration_bins: int | None = None
     auc_difference: dict[str, dict[str, Any]] | None = None  # fusion minus each stage
+    # From synthetic data (the synthetic cohort or demo): a pipeline test, not a result.
+    pipeline_test: bool = False
+    pipeline_test_reason: str | None = None
 
 
 class ModelMetricsResponse(Envelope):

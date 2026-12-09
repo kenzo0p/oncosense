@@ -10,7 +10,7 @@ export default function PatientsPage() {
     <>
       <PageHeader
         title="Patients"
-        description="Patients under pseudonymous codes, newest first, with their latest predicted risk. No names or identifiers are stored."
+        description="Patients under pseudonymous codes with their latest predicted risk: search by code, sort by any column. No names or identifiers are stored."
       />
       <PatientsView />
     </>
