@@ -1,0 +1,6 @@
+# configs/nodules.yaml with LUNA25 only (no LUNA16 download yet). Same patient table and
+# split as nodules.yaml would give for LUNA25; switch back once LUNA16 is downloaded.
+#   python -m lungrisk.ct.dataset --config configs/nodules_luna25.yaml --tables-only
+extends: nodules.yaml
+patches:
+  luna16: false

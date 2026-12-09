@@ -582,41 +582,45 @@ function StepList({
   onSelect: (index: number) => void
 }) {
   return (
-    <ol
-      className="grid gap-2"
-      style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}
-    >
+    <ol className="flex items-start">
       {steps.map((step, i) => {
         const done = i < current
         const active = i === current
         return (
-          <li key={step.title}>
+          <li key={step.title} className="relative flex flex-1 flex-col items-center">
+            {/* The line to the previous step: teal once that step is done. */}
+            {i > 0 && (
+              <span
+                aria-hidden
+                className={cn(
+                  "absolute top-4 right-1/2 h-0.5 w-full -translate-y-1/2",
+                  i <= current ? "bg-teal" : "bg-border"
+                )}
+              />
+            )}
             <button
               type="button"
               disabled={i > current}
               onClick={() => onSelect(i)}
               aria-current={active ? "step" : undefined}
-              className={cn(
-                "flex w-full items-start gap-2.5 rounded-lg border-t-4 px-1 pt-2 text-left transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default",
-                active ? "border-primary" : done ? "border-primary/40" : "border-border"
-              )}
+              className="group relative z-10 flex flex-col items-center gap-1.5 rounded-lg px-1 text-center outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default"
             >
               <span
                 className={cn(
-                  "flex size-6 shrink-0 items-center justify-center rounded-full border text-xs font-semibold",
-                  active && "border-primary bg-primary text-primary-foreground",
-                  done && "border-primary/40 bg-primary/10 text-primary",
-                  !active && !done && "text-muted-foreground"
+                  "flex size-8 items-center justify-center rounded-full border-2 bg-card text-sm font-semibold transition-colors",
+                  active && "border-teal bg-teal text-white shadow-[0_0_0_4px] shadow-teal/15",
+                  done && "border-teal bg-teal/10 text-teal-ink",
+                  !active && !done && "border-border text-muted-foreground"
                 )}
                 aria-hidden
               >
-                {done ? <Check className="size-3.5" /> : i + 1}
+                {done ? <Check className="size-4" /> : i + 1}
               </span>
               <span className="min-w-0">
                 <span
                   className={cn(
-                    "block truncate text-sm font-medium",
-                    !active && !done && "text-muted-foreground"
+                    "block text-xs font-medium sm:text-sm",
+                    active ? "text-foreground" : done ? "text-teal-ink" : "text-muted-foreground"
                   )}
                 >
                   <span className="sr-only">
@@ -625,7 +629,7 @@ function StepList({
                   </span>
                   {step.title}
                 </span>
-                <span className="hidden truncate text-xs text-muted-foreground md:block">
+                <span className="hidden text-xs text-muted-foreground md:block">
                   {step.description}
                 </span>
               </span>
@@ -714,9 +718,9 @@ export function IntakeForm({ model, prefill = {}, onSaved }: IntakeFormProps) {
       }}
     >
       <Card>
-        <CardHeader className="gap-4">
+        <CardHeader className="gap-5">
           <StepList steps={steps} current={step} onSelect={goTo} />
-          <div className="space-y-1">
+          <div className="space-y-1 border-t pt-5">
             <CardTitle>
               <h2 ref={heading} tabIndex={-1} className="outline-none">
                 {steps[step].title}

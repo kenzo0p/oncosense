@@ -86,12 +86,16 @@ logger = get_logger(__name__)
 LUNA25, LUNA16 = "luna25", "luna16"
 # Made-up nodule patches of the synthetic demo (lungrisk.demo), in the LUNA25 format.
 SYNTHETIC = "synthetic"
-DATASETS = (LUNA25, LUNA16, SYNTHETIC)
-TASKS = {LUNA25: "malignancy", LUNA16: "nodule", SYNTHETIC: "malignancy"}
+# NoduleMNIST3D (LIDC-IDRI nodules from MedMNIST, lungrisk.ct.nodulemnist): its own cohort,
+# nodule-level split (no patient IDs in the file).
+NODULEMNIST = "nodulemnist3d"
+DATASETS = (LUNA25, LUNA16, SYNTHETIC, NODULEMNIST)
+TASKS = {LUNA25: "malignancy", LUNA16: "nodule", SYNTHETIC: "malignancy", NODULEMNIST: "malignancy"}
 LABEL_NAMES = {
     LUNA25: ("benign", "malignant"),
     LUNA16: ("non-nodule", "nodule"),
     SYNTHETIC: ("benign", "malignant"),
+    NODULEMNIST: ("benign", "malignant"),
 }
 VAL = "val"
 SPLITS = (TRAIN, VAL, TEST)

@@ -1,0 +1,21 @@
+{
+  "comparison": [
+    "reports/runs/20261209-134040_clinical_luna25/stage1_metrics.csv",
+    "reports/stage1_luna25_metrics.csv"
+  ],
+  "data_source": "table",
+  "features": [
+    "age",
+    "sex"
+  ],
+  "model_path": "models/20261209-134040_clinical_luna25/model.joblib",
+  "model_paths": {
+    "logistic_regression": "models/20261209-134040_clinical_luna25/model.joblib"
+  },
+  "model_type": "logistic_regression",
+  "n_test_patients": 316,
+  "n_train_patients": 1477,
+  "n_val_patients": 316,
+  "predictions_path": "data/processed/predictions/20261209-134040_clinical_luna25_clinical.csv",
+  "primary_model": "logistic_regression"
+}

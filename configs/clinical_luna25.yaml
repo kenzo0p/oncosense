@@ -15,10 +15,10 @@ data:
   clinical_path: data/processed/luna25_clinical.csv # patient_id, label, age, sex (gitignored)
   columns: {} # already named as in the schema
   values:
-    # LUNA25 `Gender` codes -> male / female. No data dictionary documents them: fill this
-    # in from the file (`make luna25-clinical` prints the codes); training stops on any
-    # code that is not mapped.
-    sex: {}
+    # LUNA25 `Gender` codes -> male / female. The file (Zenodo 14673658, md5
+    # 1349fcd9fdd120a990f43a2301f1609b) spells them out: Male, Female; nothing else.
+    # Training stops on any code that is not mapped.
+    sex: {Male: male, Female: female}
   derive: {}
 
 schema:

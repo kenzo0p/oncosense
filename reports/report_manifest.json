@@ -1,0 +1,17 @@
+{
+  "generated_by": "scripts/make_report_figures.py (lungrisk.report)",
+  "generated_at": "2026-12-07T04:26:08+00:00",
+  "lungrisk_version": "0.1.0",
+  "runs": {},
+  "skipped": {
+    "clinical": "No clinical predictions (<run>_clinical.csv) in data/processed/predictions; train that stage first or give the file's path in the config",
+    "ct": "No ct predictions (<run>_ct.csv) in data/processed/predictions; train that stage first or give the file's path in the config",
+    "ctnodule": "No ctnodule predictions (<run>_ctnodule.csv) in data/processed/predictions; train that stage first or give the file's path in the config",
+    "fusion": "No fusion predictions (<run>_fusion.csv) in data/processed/predictions; train that stage first or give the file's path in the config"
+  },
+  "files": [
+    "tables/model_summary.csv",
+    "tables/model_summary.md"
+  ],
+  "note": "Aggregates of saved runs only; no per-patient data. Research prototype, not for clinical use."
+}

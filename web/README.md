@@ -1,7 +1,7 @@
-# LungRisk dashboard (`web/`)
+# OncoSense dashboard (`web/`)
 
-A Next.js dashboard for the lungrisk API (`api/` in this repository, its `/api/...`
-endpoints). Research decision-support prototype, not for clinical use.
+OncoSense: a Next.js dashboard for the lungrisk API (`api/` in this repository, its
+`/api/...` endpoints). Research decision-support prototype, not for clinical use.
 
 ## Run
 
@@ -29,11 +29,18 @@ allow this origin (`LUNGRISK_CORS_ORIGINS`, default `http://localhost:3000`).
 ## Layout
 
 ```
-app/                  routes: / (dashboard), /assessments/new, /assessments/[id], /ct,
-                      /patients, /patients/[id], /model, /about (/assess and
-                      /performance redirect)
+app/(app)/            routes with the sidebar shell: / (dashboard), /assessments/new,
+                      /assessments/[id], /ct, /ct/[jobId], /patients, /patients/[id],
+                      /model, /about (/assess and /performance redirect)
+app/(auth)/           sign-in screens without the shell: /login (choose a hospital),
+                      /login/[hospitalId] (the branded login template)
+components/auth/      hospital selection, login template, sign-in feedback states
+components/ct/        CT upload, job page (dark 3-panel workspace), canvas slice viewer
+lib/auth.ts           signIn(): the one place to connect a future auth endpoint
+lib/hospitals.ts      the hospitals the login screens offer (placeholders for now)
 components/assessment/ the multi-step intake form, risk gauge, model comparison
-components/shell/     sidebar, top bar, theme toggle, disclaimer and serving-notice banners
+components/shell/     sidebar, header (breadcrumbs), theme toggle, disclaimer and
+                      serving-notice banners
 components/views/     one client component per page (TanStack Query for the data)
 components/charts.tsx Recharts through shadcn/ui's chart container
 components/ui/        shadcn/ui components (radix-nova)
@@ -50,7 +57,10 @@ lib/ct-form.ts        the CT upload form
   `node_modules/next/dist/docs/` (see `AGENTS.md`).
 - All data is fetched in the browser from the API; errors are `ApiError` with the
   API's `{detail, code, errors}`. Never log request values or file names.
-- Colours: one accent (blue); risk bands green / amber / red, always with their label,
+- Look: light theme (navy sidebar, teal accent, Inter) everywhere except the CT
+  workspace, which is always dark (`.ct-workspace` tokens in `globals.css`). Teal text
+  and buttons use the darker `teal-ink` for contrast; plain teal is for marks only.
+- Risk bands green / amber / red, always with their label,
   an icon of their own shape and the probability. Band cut-offs come from the API with
   their cited source; without them assessments show "No band". Chart colours were
   checked for colour-vision deficiencies in light and dark mode.
@@ -68,5 +78,11 @@ lib/ct-form.ts        the CT upload form
   buttons, always in light colours, disclaimer kept (`@media print` in `globals.css`).
 - `/model` marks metrics measured on synthetic data (the demo, or a synthetic cohort,
   read from the run's saved config) with a "Pipeline test" badge.
+- Sign-in is UI only. The API has no accounts or authentication, so `signIn` answers
+  "unavailable" and sends the credentials nowhere (never log them). Choosing a hospital
+  only changes branding (kept in `localStorage`); data is not separated by hospital.
+  Real hospital sign-in needs a backend auth endpoint, authorization and tenant-level
+  data separation. The three hospitals in `lib/hospitals.ts` are labelled example
+  entries; add a real one only with that hospital's permission.
 - Docker: `web/Dockerfile` (standalone build; `NEXT_PUBLIC_API_URL` is a build arg) is
   run with the API by `docker-compose.yml` at the repo root (`make docker`).

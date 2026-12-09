@@ -15,7 +15,7 @@
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-mono: var(--font-mono-code);
   --font-heading: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
@@ -49,6 +49,18 @@
   --color-notice: var(--notice);
   --color-notice-foreground: var(--notice-foreground);
   --color-notice-border: var(--notice-border);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-info-border: var(--info-border);
+  --color-caution: var(--caution);
+  --color-caution-foreground: var(--caution-foreground);
+  --color-caution-border: var(--caution-border);
+  --color-navy: var(--navy);
+  --color-blue: var(--blue);
+  --color-teal: var(--teal);
+  --color-teal-ink: var(--teal-ink);
+  --color-sidebar-muted: var(--sidebar-muted);
+  --shadow-card: var(--shadow-card);
   --color-risk-low: var(--risk-low);
   --color-risk-intermediate: var(--risk-intermediate);
   --color-risk-high: var(--risk-high);
@@ -67,36 +79,45 @@
 }
 
 :root {
-  /* One accent: a calm clinical blue (dataviz reference ramp, step 500 / 450). */
-  --brand: #2370cd;
-  --background: oklch(0.985 0.003 247);
-  --foreground: oklch(0.2 0.01 255);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.2 0.01 255);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.2 0.01 255);
-  --primary: var(--brand);
-  --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.965 0.006 247);
-  --secondary-foreground: oklch(0.25 0.01 255);
-  --muted: oklch(0.965 0.006 247);
-  --muted-foreground: oklch(0.5 0.015 255);
-  --accent: oklch(0.955 0.02 250);
-  --accent-foreground: oklch(0.3 0.06 255);
+  /*
+   * OncoSense design system: a light healthcare theme (navy, blue and teal on a cool
+   * grey), with a dark radiology theme for the CT workspace (.ct-workspace below).
+   * Teal #159a9a is for marks and icons (3.4:1 on white); text and buttons use the
+   * deeper #0f7e7e (4.9:1). Secondary text is a shade darker than #65758b so it
+   * passes 4.5:1 on the page background too.
+   */
+  --navy: #102b46;
+  --blue: #1976b9;
+  --teal: #159a9a;
+  --teal-ink: #0f7e7e;
+  --brand: var(--teal-ink);
+  --background: #f4f7fa;
+  --foreground: #172b42;
+  --card: #ffffff;
+  --card-foreground: #172b42;
+  --popover: #ffffff;
+  --popover-foreground: #172b42;
+  --primary: var(--teal-ink);
+  --primary-foreground: #ffffff;
+  --secondary: #eaf1f7;
+  --secondary-foreground: #172b42;
+  --muted: #eef3f8;
+  --muted-foreground: #5e6e83;
+  --accent: #e3f2f2;
+  --accent-foreground: #0d5f5f;
   --destructive: oklch(0.577 0.215 27.3);
-  --border: oklch(0.915 0.008 250);
-  --input: oklch(0.89 0.01 250);
-  --ring: #257de0;
-  /* Charts: series 1 is the accent; series 2 (orange) is the opposite pole of the
-     SHAP chart. Validated with the dataviz palette script (light surface #fff). */
-  --chart-1: #257de0;
+  --border: #dfe7ef;
+  --input: #cfdbe6;
+  --ring: #159a9a;
+  /* Charts: series 1 is the teal accent; series 2 (orange) is the opposite pole. */
+  --chart-1: #159a9a;
   --chart-2: #f47230;
-  --chart-3: #00b894;
+  --chart-3: #1976b9;
   --chart-4: #6a4ce2;
   --chart-5: #ee7fac;
-  --chart-grid: #e7e7e7;
-  --chart-axis: #c2c2c2;
-  --chart-reference: #8a8a8a;
+  --chart-grid: #e6edf3;
+  --chart-axis: #c3d0dc;
+  --chart-reference: #8395a8;
   /* Risk bands (status colours; always shown with a label, an icon and the number).
      --risk-* fill marks and tints; --risk-*-ink colours icons and borders. */
   --risk-low: #0aac23;
@@ -110,50 +131,63 @@
   /* SHAP bars: red = associated with higher predicted risk, blue = with lower; the sign
      and the side of zero say the same, so colour is never the only signal. */
   --shap-higher: #dc3c3d;
-  --shap-lower: #257de0;
-  --notice: oklch(0.97 0.05 85);
-  --notice-foreground: oklch(0.38 0.08 70);
-  --notice-border: oklch(0.86 0.1 85);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.99 0.002 247);
-  --sidebar-foreground: oklch(0.25 0.01 255);
-  --sidebar-primary: var(--brand);
-  --sidebar-primary-foreground: oklch(0.99 0 0);
-  --sidebar-accent: oklch(0.955 0.02 250);
-  --sidebar-accent-foreground: oklch(0.3 0.06 255);
-  --sidebar-border: oklch(0.915 0.008 250);
-  --sidebar-ring: #257de0;
+  --shap-lower: #1976b9;
+  /* The research-prototype notice (rose) and the synthetic-demo notice (blue). */
+  --notice: #fdeef0;
+  --notice-foreground: #9b1c31;
+  --notice-border: #f6c9d0;
+  --info: #e8f2fb;
+  --info-foreground: #134e7c;
+  --info-border: #c3dcf2;
+  /* Cautions inside a page (for example two models that disagree): amber. */
+  --caution: #fff6e3;
+  --caution-foreground: #6e4600;
+  --caution-border: #f1d28c;
+  --radius: 0.75rem;
+  --shadow-card: 0 1px 2px rgb(16 43 70 / 0.05), 0 2px 8px rgb(16 43 70 / 0.04);
+  /* The sidebar is navy in both themes. */
+  --sidebar: #102b46;
+  --sidebar-foreground: #dde6ef;
+  --sidebar-primary: #159a9a;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #1a5560;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #1e3d5c;
+  --sidebar-ring: #19c5c0;
+  --sidebar-muted: #9fb2c6;
 }
 
 @media screen {
-  .dark {
-    --brand: #338ced;
-    --background: #0b0b0b;
-    --foreground: #efefef;
-    --card: #191919;
-    --card-foreground: #efefef;
-    --popover: #1f1f1f;
-    --popover-foreground: #efefef;
-    --primary: var(--brand);
-    --primary-foreground: #0b0b0b;
-    --secondary: #262626;
-    --secondary-foreground: #efefef;
-    --muted: #232323;
-    --muted-foreground: #9c9c9c;
-    --accent: oklch(0.3 0.05 255);
-    --accent-foreground: #efefef;
+  .dark,
+  .ct-workspace,
+  .app-inset:has(.ct-workspace) {
+    --brand: #19c5c0;
+    --background: #0b1622;
+    --foreground: #f5f8fc;
+    --card: #12202f;
+    --card-foreground: #f5f8fc;
+    --popover: #172a3d;
+    --popover-foreground: #f5f8fc;
+    --primary: #19c5c0;
+    --primary-foreground: #04201f;
+    --secondary: #1c3449;
+    --secondary-foreground: #f5f8fc;
+    --muted: #1a2d40;
+    --muted-foreground: #a8b8c8;
+    --accent: #1c3449;
+    --accent-foreground: #f5f8fc;
     --destructive: oklch(0.704 0.191 22.2);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: #338ced;
-    --chart-1: #338ced;
+    --border: #29445b;
+    --input: #335069;
+    --ring: #19c5c0;
+    --chart-1: #19c5c0;
     --chart-2: #e76624;
-    --chart-3: #00a888;
+    --chart-3: #4ba3e3;
     --chart-4: #9887ef;
     --chart-5: #e24d8b;
-    --chart-grid: #303030;
-    --chart-axis: #474747;
-    --chart-reference: #8a8a8a;
+    --chart-grid: #22384c;
+    --chart-axis: #3a566f;
+    --chart-reference: #8aa0b5;
     --risk-low: #0aac23;
     --risk-intermediate: #fbb315;
     --risk-high: #dc3c3d;
@@ -163,18 +197,33 @@
     --risk-high-ink: #f07071;
     --risk-none-ink: #b0b0b0;
     --shap-higher: #dc3c3d;
-    --shap-lower: #338ced;
-    --notice: oklch(0.28 0.05 80);
-    --notice-foreground: oklch(0.9 0.08 85);
-    --notice-border: oklch(0.45 0.08 80);
-    --sidebar: #121212;
-    --sidebar-foreground: #efefef;
-    --sidebar-primary: var(--brand);
-    --sidebar-primary-foreground: #0b0b0b;
-    --sidebar-accent: oklch(0.3 0.05 255);
-    --sidebar-accent-foreground: #efefef;
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: #338ced;
+    --shap-lower: #4ba3e3;
+    --notice: #3a1820;
+    --notice-foreground: #ffc9d2;
+    --notice-border: #6b2a37;
+    --info: #12304a;
+    --info-foreground: #bfe0fb;
+    --info-border: #24527a;
+    --caution: #33270f;
+    --caution-foreground: #ffd98a;
+    --caution-border: #6b5216;
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3);
+    --sidebar: #0a1a2b;
+    --sidebar-border: #1b3550;
+  }
+
+  /* The CT radiology workspace: always dark, in either theme. The page's
+     .ct-workspace also darkens the shell around it (header and notices). */
+  .ct-workspace,
+  .app-inset:has(.ct-workspace) {
+    --background: #080f19;
+    --card: #142334;
+    --popover: #1c3449;
+    --secondary: #1c3449;
+    --muted: #1c3449;
+    --accent: #1c3449;
+    --border: #29445b;
+    color-scheme: dark;
   }
 }
 
@@ -244,6 +293,12 @@
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
   }
+}
+
+/* A CT workspace page fills the content area, edge to edge. */
+.app-content:has(> .ct-workspace) {
+  max-width: none;
+  padding: 0;
 }
 
 @layer utilities {

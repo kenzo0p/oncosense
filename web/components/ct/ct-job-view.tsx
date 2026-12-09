@@ -3,27 +3,21 @@
 import { useQuery } from "@tanstack/react-query"
 import { CircleX, ClipboardPlus, FileQuestion, ScanLine, Upload } from "lucide-react"
 import Link from "next/link"
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 
 import { JobStepper } from "@/components/ct/job-stepper"
 import { NoduleTable } from "@/components/ct/nodule-table"
 import { SliceViewer } from "@/components/ct/slice-viewer"
-import { CardSkeleton, EmptyState, QueryError } from "@/components/states"
+import { EmptyState, QueryError } from "@/components/states"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
+import { Skeleton } from "@/components/ui/skeleton"
 import { isApiError } from "@/lib/api/client"
 import { ctJobQuery, isJobFinished } from "@/lib/api/queries"
 import { jobSteps } from "@/lib/ct-job"
 import { formatDateTime, formatPercent, humanize } from "@/lib/format"
+import { cn } from "@/lib/utils"
 
 import { JobStatusBadge } from "./job-status-badge"
 
@@ -32,6 +26,51 @@ export const JOB_ID = /^[0-9a-f]{32}$/
 const STAGE_LABEL: Record<string, string> = {
   ctnodule: "3D nodule malignancy model",
   ct: "Whole-scan CT model",
+}
+
+/**
+ * The workspace grid: job details and nodules on the left, the viewer in the middle,
+ * its settings on the right (under the viewer below xl, everything stacked on phones).
+ */
+const GRID =
+  "grid items-start gap-4 lg:grid-cols-[17rem_minmax(0,1fr)] xl:grid-cols-[17rem_minmax(0,1fr)_16rem] [&>aside]:lg:col-start-2 [&>aside]:xl:col-start-auto"
+
+function Panel({
+  title,
+  children,
+  className,
+}: {
+  title: string
+  children: ReactNode
+  className?: string
+}) {
+  return (
+    <section className={cn("rounded-xl border bg-card", className)}>
+      <h2 className="border-b px-4 py-3 text-sm font-semibold">{title}</h2>
+      <div className="p-4">{children}</div>
+    </section>
+  )
+}
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 py-1.5">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 text-right text-sm font-medium [overflow-wrap:anywhere]">
+        {children}
+      </dd>
+    </div>
+  )
+}
+
+/** The centre panel before there are slices to show. */
+function ViewerPlaceholder({ children }: { children: ReactNode }) {
+  return (
+    <section className="flex min-h-80 flex-col items-center justify-center gap-3 rounded-xl border border-dashed bg-card/60 p-8 text-center lg:min-h-[28rem]">
+      <ScanLine className="size-10 text-primary/70" aria-hidden />
+      <div className="max-w-sm text-sm text-muted-foreground">{children}</div>
+    </section>
+  )
 }
 
 /** One CT job: polled every 2 s until done or failed, then its score, nodules and slices. */
@@ -51,9 +90,9 @@ export function CtJobView({ jobId }: { jobId: string }) {
   }
   if (job.isPending) {
     return (
-      <div className="space-y-6">
-        <CardSkeleton lines={3} />
-        <CardSkeleton lines={4} />
+      <div className={GRID} aria-busy="true" aria-label="Loading the CT job">
+        <Skeleton className="h-96 rounded-xl" />
+        <Skeleton className="h-[28rem] rounded-xl" />
       </div>
     )
   }
@@ -79,6 +118,7 @@ export function CtJobView({ jobId }: { jobId: string }) {
 
   const j = job.data
   const finished = isJobFinished(j)
+  const done = j.status === "done"
   const pct = Math.round(j.progress * 100)
   const steps = jobSteps(j)
   const notes = [...new Set(steps.map((s) => s.note).filter((n): n is string => !!n))]
@@ -90,144 +130,138 @@ export function CtJobView({ jobId }: { jobId: string }) {
   )
 
   return (
-    <div className="space-y-6">
-      {j.status === "done" && (
-        <Card>
-          <CardHeader>
-            <CardDescription>Patient CT score</CardDescription>
-            <CardTitle className="text-4xl font-semibold tabular-nums">
-              {formatPercent(j.patient_ct_score)}
-            </CardTitle>
-            <CardAction>
-              <Button asChild size="sm">
-                <Link
-                  href={`/assessments/new?patient=${encodeURIComponent(j.patient_code)}&ct_job=${j.job_id}`}
-                >
-                  <ClipboardPlus aria-hidden /> Use in an assessment
-                </Link>
-              </Button>
-            </CardAction>
-          </CardHeader>
-          <CardContent>
-            <dl className="grid gap-4 text-sm sm:grid-cols-4">
-              <div>
-                <dt className="text-xs text-muted-foreground">How it is computed</dt>
-                <dd className="font-medium">
-                  {j.patient_score_rule ? humanize(j.patient_score_rule) : "—"}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted-foreground">Nodules scored</dt>
-                <dd className="font-medium">
-                  {nodules.length}
-                  {top && nodules.length > 1 && (
-                    <span className="text-muted-foreground"> (highest: nodule {top.id})</span>
-                  )}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted-foreground">Model</dt>
-                <dd className="font-medium">{STAGE_LABEL[j.stage ?? ""] ?? j.stage ?? "—"}</dd>
-                {j.run && <dd className="truncate text-xs text-muted-foreground">{j.run}</dd>}
-              </div>
-              <div>
-                <dt className="text-xs text-muted-foreground">Finished</dt>
-                <dd className="font-medium">{formatDateTime(j.updated_at)}</dd>
-              </div>
-            </dl>
-            <p className="mt-4 text-xs text-muted-foreground">
-              A CT score is a model probability for research, not a finding. {j.disclaimer}
-            </p>
-          </CardContent>
-        </Card>
-      )}
-
-      <Card>
-        <CardHeader>
-          <CardDescription>
-            <Link
-              href={`/patients/${j.patient_id}`}
-              className="font-medium text-foreground underline-offset-4 hover:underline"
-            >
-              {j.patient_code}
-            </Link>{" "}
-            · uploaded {formatDateTime(j.created_at)}
-          </CardDescription>
-          <CardTitle className="flex items-center gap-2">
-            Analysis <JobStatusBadge status={j.status} />
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          <JobStepper steps={steps} />
-          {!finished && (
-            <div className="space-y-2" aria-live="polite">
-              <div className="flex justify-between text-sm">
-                <span>
-                  {j.status === "queued" ? "Waiting for the CT worker…" : "Analysing the scan…"}
+    <div className={GRID}>
+      {/* Left: the job, its progress and its nodules. */}
+      <div className="space-y-4 lg:row-span-2 xl:row-span-1">
+        <Panel title="Job details">
+          <dl className="divide-y divide-border/60">
+            <Row label="Job ID">
+              <span className="font-mono text-xs" title={j.job_id}>
+                {j.job_id.slice(0, 8)}…
+              </span>
+            </Row>
+            <Row label="Patient code">
+              <Link
+                href={`/patients/${j.patient_id}`}
+                className="text-primary underline-offset-4 hover:underline"
+              >
+                {j.patient_code}
+              </Link>
+            </Row>
+            <Row label="Status">
+              <JobStatusBadge status={j.status} />
+            </Row>
+            {done && (
+              <Row label="Patient CT score">
+                <span className="text-base font-semibold text-primary tabular-nums">
+                  {formatPercent(j.patient_ct_score)}
                 </span>
-                <span className="text-muted-foreground tabular-nums">{pct}%</span>
-              </div>
-              <Progress value={pct} aria-label="Analysis progress" />
-              <p className="text-xs text-muted-foreground">
-                Checked every 2 seconds. You can leave this page; the analysis carries on and is
-                listed in the patient&apos;s record.
-              </p>
+              </Row>
+            )}
+            {done && (
+              <Row label="Nodules detected">
+                {nodules.length}
+                {top && nodules.length > 1 && (
+                  <span className="text-muted-foreground"> (highest: {top.id})</span>
+                )}
+              </Row>
+            )}
+            {done && (
+              <Row label="Score rule">
+                {j.patient_score_rule ? humanize(j.patient_score_rule) : "—"}
+              </Row>
+            )}
+            <Row label="Model">{STAGE_LABEL[j.stage ?? ""] ?? j.stage ?? "—"}</Row>
+            <Row label="Uploaded">{formatDateTime(j.created_at)}</Row>
+            {finished && <Row label="Finished">{formatDateTime(j.updated_at)}</Row>}
+          </dl>
+          {done && (
+            <Button asChild size="sm" className="mt-4 w-full">
+              <Link
+                href={`/assessments/new?patient=${encodeURIComponent(j.patient_code)}&ct_job=${j.job_id}`}
+              >
+                <ClipboardPlus aria-hidden /> Use in an assessment
+              </Link>
+            </Button>
+          )}
+        </Panel>
+
+        {!done && (
+          <Panel title="Processing">
+            <div className="space-y-4">
+              <JobStepper steps={steps} />
+              {!finished && (
+                <div className="space-y-2" aria-live="polite">
+                  <div className="flex justify-between text-sm">
+                    <span>
+                      {j.status === "queued" ? "Waiting for the CT worker…" : "Analysing the scan…"}
+                    </span>
+                    <span className="text-muted-foreground tabular-nums">{pct}%</span>
+                  </div>
+                  <Progress value={pct} aria-label="Analysis progress" />
+                  <p className="text-xs text-muted-foreground">
+                    Checked every 2 seconds. You can leave this page; the analysis carries on and is
+                    listed in the patient&apos;s record.
+                  </p>
+                </div>
+              )}
+              {notes.length > 0 && (
+                <ul className="space-y-1 text-xs text-muted-foreground">
+                  {notes.map((n) => (
+                    <li key={n}>{n}.</li>
+                  ))}
+                </ul>
+              )}
+              {j.status === "failed" && (
+                <Alert variant="destructive">
+                  <CircleX aria-hidden />
+                  <AlertTitle>The analysis failed</AlertTitle>
+                  <AlertDescription>{j.error ?? "No reason was recorded."}</AlertDescription>
+                </Alert>
+              )}
             </div>
-          )}
-          {notes.length > 0 && (
-            <ul className="space-y-1 text-xs text-muted-foreground">
-              {notes.map((n) => (
-                <li key={n}>{n}.</li>
-              ))}
-            </ul>
-          )}
-          {j.status === "failed" && (
-            <Alert variant="destructive">
-              <CircleX aria-hidden />
-              <AlertTitle>The analysis failed</AlertTitle>
-              <AlertDescription>{j.error ?? "No reason was recorded."}</AlertDescription>
-            </Alert>
-          )}
-          {!finished && (
-            <p className="text-xs text-muted-foreground">
-              A CT score is a model probability for research, not a finding. {j.disclaimer}
+          </Panel>
+        )}
+
+        {done && nodules.length > 0 && (
+          <Panel title="Nodule list">
+            <div className="-mx-4 -my-4">
+              <NoduleTable
+                nodules={nodules}
+                selectable={j.slices_available}
+                selected={shown}
+                onSelect={setSelected}
+                compact
+              />
+            </div>
+            <p className="mt-6 text-xs text-muted-foreground">
+              {j.slices_available && "Select a nodule to view its slices. "}Scores are model
+              probabilities, shaded by value; no cut-offs are set.
             </p>
-          )}
-        </CardContent>
-      </Card>
+          </Panel>
+        )}
 
-      {j.status === "done" && nodules.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Nodules</CardTitle>
-            <CardDescription>
-              Each nodule centre the scan was scored at.
-              {j.slices_available && " Select a row to show its slices below."} The shade of each
-              badge follows its probability; no cut-offs are set.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <NoduleTable
-              nodules={nodules}
-              selectable={j.slices_available}
-              selected={shown}
-              onSelect={setSelected}
-            />
-          </CardContent>
-        </Card>
-      )}
+        <p className="px-1 text-xs text-muted-foreground">
+          A CT score is a model probability for research, not a finding. {j.disclaimer}
+        </p>
+      </div>
 
-      {j.status === "done" && j.slices_available && shown !== null && (
+      {/* Centre and right: the viewer and its settings. */}
+      {done && j.slices_available && shown !== null ? (
         <SliceViewer jobId={j.job_id} nodule={shown} />
-      )}
-      {j.status === "done" && !j.slices_available && (
-        <Alert>
-          <ScanLine aria-hidden />
-          <AlertTitle>No slices to show</AlertTitle>
-          <AlertDescription>
-            This scan was scored by the whole-scan model, which has no nodule patches.
-          </AlertDescription>
-        </Alert>
+      ) : done && !j.slices_available ? (
+        <ViewerPlaceholder>
+          <p className="font-medium text-foreground">No slices to show</p>
+          <p>This scan was scored by the whole-scan model, which has no nodule patches.</p>
+        </ViewerPlaceholder>
+      ) : done ? (
+        <ViewerPlaceholder>No nodules were scored in this scan.</ViewerPlaceholder>
+      ) : j.status === "failed" ? (
+        <ViewerPlaceholder>No slices: the analysis failed.</ViewerPlaceholder>
+      ) : (
+        <ViewerPlaceholder>
+          The slices and the Grad-CAM heatmap appear here when the analysis is done.
+        </ViewerPlaceholder>
       )}
     </div>
   )

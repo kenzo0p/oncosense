@@ -10,17 +10,38 @@ import {
 
 export interface NavItem {
   title: string
+  description: string
   href: "/" | "/assessments/new" | "/ct" | "/patients" | "/model" | "/about"
   icon: LucideIcon
 }
 
 export const NAV_ITEMS: readonly NavItem[] = [
-  { title: "Dashboard", href: "/", icon: LayoutDashboard },
-  { title: "New assessment", href: "/assessments/new", icon: ClipboardPlus },
-  { title: "CT analysis", href: "/ct", icon: ScanLine },
-  { title: "Patients", href: "/patients", icon: Users },
-  { title: "Model performance", href: "/model", icon: ChartLine },
-  { title: "About", href: "/about", icon: Info },
+  {
+    title: "Dashboard",
+    description: "Overview and recent activity",
+    href: "/",
+    icon: LayoutDashboard,
+  },
+  {
+    title: "New assessment",
+    description: "Clinical risk intake",
+    href: "/assessments/new",
+    icon: ClipboardPlus,
+  },
+  { title: "CT analysis", description: "Upload and review scans", href: "/ct", icon: ScanLine },
+  {
+    title: "Patients",
+    description: "Records by pseudonymous code",
+    href: "/patients",
+    icon: Users,
+  },
+  {
+    title: "Model performance",
+    description: "Test-set metrics per stage",
+    href: "/model",
+    icon: ChartLine,
+  },
+  { title: "About", description: "Project, data and limitations", href: "/about", icon: Info },
 ]
 
 /** Whether `href` is the current section (`/patients/3` is in "Patients"). */

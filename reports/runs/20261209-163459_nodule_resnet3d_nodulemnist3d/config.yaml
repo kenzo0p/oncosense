@@ -1,0 +1,88 @@
+seed: 42
+paths:
+  raw_dir: data/raw
+  processed_dir: data/processed
+  reports_dir: reports
+  models_dir: models
+  predictions_dir: data/processed/predictions
+  explanations_dir: data/processed/explanations
+  api_dir: data/api
+data:
+  patient_col: patient_id
+  label_col: label
+  nodule_patients: data/processed/nodulemnist3d/patients.csv
+  patches_dir: data/processed/nodulemnist3d
+  splits_json: data/processed/nodulemnist3d/splits.json
+  caveat: 'NoduleMNIST3D (LIDC-IDRI via MedMNIST): MedMNIST''s train/val/test split,
+    which may not be patient-level (the file has no patient IDs, so overlap was not
+    checked). Report as a nodule-level split; not the shared split and not fused with
+    the clinical risk.'
+split:
+  file: data/processed/nodulemnist3d/splits.csv
+  test_size: 0.15
+  stratify: true
+  val_size: 0.15
+evaluation:
+  n_bootstrap: 2000
+  ci_level: 0.95
+  calibration_bins: 10
+  specificity: 0.9
+  runs_csv: reports/stage2_runs.csv
+datasets:
+  luna16:
+    scans_dir: data/raw/luna16
+    annotations: data/raw/luna16/annotations.csv
+    candidates: data/raw/luna16/candidates_V2.csv
+  luna25:
+    csv: data/raw/luna25/LUNA25_Public_Training_Development_Data.csv
+    images_dir: data/raw/luna25/luna25_images
+  nlst:
+    dicom_root: data/raw/nlst
+run_name: nodule_resnet3d_nodulemnist3d
+patches:
+  luna25: true
+  luna16: true
+  luna16_patient_map:
+    path: data/raw/luna16/lidc_idri_series.csv
+    series_col: Series UID
+    patient_col: Subject ID
+  luna16_negatives_per_scan: 10
+  size_mm: 64
+  spacing_mm: 1.0
+  hu_window:
+  - -1000
+  - 400
+  dtype: float16
+augment:
+  crop: 48
+  flip_axes:
+  - 0
+  - 1
+  - 2
+  flip_prob: 0.5
+  rotate90_planes:
+  - - 1
+    - 2
+  rotate90_prob: 0.5
+  intensity_shift: 0.05
+  intensity_prob: 0.5
+task: nodule_malignancy
+model:
+  architecture: resnet18_3d
+train:
+  dataset: nodulemnist3d
+  loss: weighted_bce
+  focal_gamma: 2.0
+  focal_alpha: 0.25
+  epochs: 30
+  batch_size: 32
+  lr: 0.0003
+  weight_decay: 0.01
+  warmup_epochs: 2
+  min_lr_ratio: 0.01
+  amp: true
+  early_stopping_patience: 10
+  num_workers: 2
+  device: mps
+nodulemnist3d:
+  npz: data/raw/nodulemnist3d/nodulemnist3d_64.npz

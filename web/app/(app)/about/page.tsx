@@ -136,7 +136,7 @@ export default function AboutPage() {
     <>
       <PageHeader
         title="About"
-        description="Advanced Predictive Modeling for Early Disease Prediction and Cancer Risk Assessment: the lung cancer module."
+        description="OncoSense: Advanced Predictive Modeling for Early Disease Prediction and Cancer Risk Assessment, the lung cancer module."
       />
       <div className="space-y-6">
         <Alert className="border-notice-border bg-notice text-notice-foreground">

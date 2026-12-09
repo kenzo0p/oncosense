@@ -1,0 +1,60 @@
+{
+  "cv_oof": {
+    "auc": 0.5673336431183144,
+    "auc_ci_high": 0.6039914289478434,
+    "auc_ci_low": 0.5323513145687396,
+    "brier": 0.13179499267930184,
+    "ci_level": 0.95,
+    "n": 1793,
+    "n_bootstrap": 1000,
+    "n_bootstrap_valid": 1000,
+    "n_positive": 282
+  },
+  "data": {
+    "failed_checks": {
+      "age outside schema.ranges": 11
+    },
+    "rows": 2109,
+    "rows_dropped": 11
+  },
+  "primary_model": "logistic_regression",
+  "test": {
+    "auc": 0.5310708553084155,
+    "auc_ci_high": 0.6265909711105683,
+    "auc_ci_low": 0.4405817579643401,
+    "brier": 0.13043901962806825,
+    "ci_level": 0.95,
+    "n": 316,
+    "n_bootstrap": 1000,
+    "n_bootstrap_valid": 1000,
+    "n_positive": 49
+  },
+  "test_logistic_regression": {
+    "auc": 0.5310708553084155,
+    "auc_ci_high": 0.6265909711105683,
+    "auc_ci_low": 0.4405817579643401,
+    "brier": 0.13043901962806825,
+    "calibration_intercept": -0.007111052356722911,
+    "calibration_slope": 0.6227180859121677,
+    "ci_level": 0.95,
+    "n": 316,
+    "n_bootstrap": 1000,
+    "n_bootstrap_valid": 1000,
+    "n_not_applicable": 0,
+    "n_positive": 49
+  },
+  "val_logistic_regression": {
+    "auc": 0.5510526315789473,
+    "auc_ci_high": 0.6462818339951052,
+    "auc_ci_low": 0.4584931644586422,
+    "brier": 0.1327929457668692,
+    "calibration_intercept": -0.013955468847380241,
+    "calibration_slope": 0.6334398989272094,
+    "ci_level": 0.95,
+    "n": 316,
+    "n_bootstrap": 1000,
+    "n_bootstrap_valid": 1000,
+    "n_not_applicable": 0,
+    "n_positive": 50
+  }
+}

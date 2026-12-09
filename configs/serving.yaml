@@ -11,7 +11,12 @@ serving:
   # /health says which run to set here.
   clinical_run: latest
   ct_run: latest # the whole-scan model (POST /predict/ct/scan)
-  ctnodule_run: latest # the 3D nodule malignancy model (POST /predict/ct), make train-nodules
+  # The 3D nodule malignancy model (POST /predict/ct), make train-nodules. null for now:
+  # the only real nodule run is on NoduleMNIST3D (configs/nodulemnist3d.yaml), whose
+  # intensity window is MedMNIST's and undocumented, so the API could not cut patches
+  # from an uploaded scan the way that model was trained. Set latest (or a run folder)
+  # once a LUNA25 run from `make train-nodules` exists.
+  ctnodule_run: null
   fusion_run: latest # clinical + ct, or clinical + ctnodule (configs/fusion_nodules.yaml)
 
   # SHAP values per request (clinical, fusion), against a seeded sample of the run's

@@ -78,7 +78,7 @@ function PipelineTestBadge() {
   return (
     <Badge
       variant="outline"
-      className="border-notice-border bg-notice text-notice-foreground"
+      className="border-info-border bg-info text-info-foreground"
       title="Measured on synthetic development data"
     >
       <FlaskConical aria-hidden /> Pipeline test
@@ -146,7 +146,7 @@ function StageCard({ stage }: { stage: StageMetrics }) {
       </CardHeader>
       <CardContent className="space-y-6">
         {stage.pipeline_test && (
-          <p className="rounded-md border border-notice-border bg-notice px-3 py-2 text-sm text-notice-foreground">
+          <p className="rounded-md border border-info-border bg-info px-3 py-2 text-sm text-info-foreground">
             {stage.pipeline_test_reason ??
               "Development data: a test of the pipeline, not a result."}{" "}
             These numbers say nothing about how the model would do on real patients.
@@ -297,7 +297,7 @@ export function ModelView() {
             {t.label}
             <span className="hidden text-muted-foreground sm:inline">· {t.title}</span>
             {ofTab(t.value).some((s) => s.available && s.pipeline_test) && (
-              <FlaskConical className="text-notice-foreground" aria-label="pipeline test" />
+              <FlaskConical className="text-info-foreground" aria-label="pipeline test" />
             )}
           </TabsTrigger>
         ))}

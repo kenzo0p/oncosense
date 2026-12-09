@@ -220,9 +220,29 @@ describe("SliceViewer", () => {
     withClient(<SliceViewer jobId={JOB_ID} nodule={1} />)
     await waitFor(() => expect(lastFrame()).toHaveLength(2))
     expect(ctx.alphas.at(-1)).toBeCloseTo(0.55) // default opacity, heatmap drawn last
-    fireEvent.click(screen.getByRole("button", { name: "On" }))
+    const toggle = screen.getByRole("switch", { name: "Grad-CAM heatmap" })
+    expect(toggle).toHaveAttribute("aria-checked", "true")
+    fireEvent.click(toggle)
     await waitFor(() => expect(lastFrame()).toEqual(["slice:1axialc"]))
-    expect(screen.getByRole("button", { name: "Off" })).toHaveAttribute("aria-pressed", "false")
+    expect(toggle).toHaveAttribute("aria-checked", "false")
+  })
+
+  it("steps through slices with the buttons and pans only when zoomed", async () => {
+    withClient(<SliceViewer jobId={JOB_ID} nodule={1} />)
+    await waitFor(() => expect(lastFrame()[0]).toBe("slice:1axialc"))
+    fireEvent.click(screen.getByRole("button", { name: "Next slice" }))
+    await waitFor(() => expect(lastFrame()[0]).toBe("slice:1axiald"))
+    fireEvent.click(screen.getByRole("button", { name: "Previous slice" }))
+    fireEvent.click(screen.getByRole("button", { name: "Previous slice" }))
+    await waitFor(() => expect(lastFrame()[0]).toBe("slice:1axialb"))
+
+    const left = screen.getByRole("button", { name: "Move the view left" })
+    expect(left).toBeDisabled()
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }))
+    expect(left).toBeEnabled()
+    fireEvent.click(left)
+    expect(screen.getByRole("button", { name: /Reset view/ })).toBeEnabled()
+    expect(screen.getByRole("button", { name: "Full screen viewer" })).toBeInTheDocument()
   })
 
   it("switches plane and zooms within its limits", async () => {

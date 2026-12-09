@@ -6,7 +6,11 @@ import type { JobStatus } from "@/lib/api/endpoints"
 const STATUS: Record<JobStatus, { label: string; icon: typeof Clock; className: string }> = {
   queued: { label: "Queued", icon: Clock, className: "" },
   running: { label: "Running", icon: LoaderCircle, className: "[&>svg]:animate-spin" },
-  done: { label: "Done", icon: CircleCheck, className: "" },
+  done: {
+    label: "Done",
+    icon: CircleCheck,
+    className: "border-risk-low/40 bg-risk-low/15 text-risk-low-ink",
+  },
   failed: { label: "Failed", icon: CircleX, className: "" },
 }
 

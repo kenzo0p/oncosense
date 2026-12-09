@@ -1,0 +1,3 @@
+model,primary,split,n,n_positive,n_not_applicable,auc,auc_ci_low,auc_ci_high,ci_level,brier,calibration_slope,calibration_intercept
+logistic_regression,True,val,316,50,0,0.551053,0.458493,0.646282,0.95,0.132793,0.63344,-0.0139555
+logistic_regression,True,test,316,49,0,0.531071,0.440582,0.626591,0.95,0.130439,0.622718,-0.00711105

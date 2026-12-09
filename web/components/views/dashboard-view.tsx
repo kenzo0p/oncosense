@@ -1,7 +1,7 @@
 "use client"
 
 import { useQuery } from "@tanstack/react-query"
-import { Activity, ArrowRight, ClipboardPlus, ScanLine, TriangleAlert } from "lucide-react"
+import { Activity, ArrowRight, ClipboardPlus, Eye, ScanLine, TriangleAlert } from "lucide-react"
 import Link from "next/link"
 
 import { ChartData, RiskBandDonut, WeeklyChart } from "@/components/charts"
@@ -43,6 +43,7 @@ function StatTiles({ stats }: { stats: Stats }) {
         label="Total assessments"
         value={stats.n_assessments}
         icon={ClipboardPlus}
+        tone="teal"
         hint={`${stats.n_patients} patients · ${stats.assessments_per_week.reduce((n, w) => n + w.count, 0)} in the last ${WEEKS} weeks`}
       />
       <StatTile
@@ -50,6 +51,7 @@ function StatTiles({ stats }: { stats: Stats }) {
         // Without cited cut-offs there is no "high" band, so no count is shown.
         value={cutoffs ? high : "—"}
         icon={TriangleAlert}
+        tone="rose"
         hint={
           cutoffs
             ? `Predicted risk from ${formatPercent(cutoffs.high_from, 0)} · ${formatPercent(stats.n_assessments ? high / stats.n_assessments : null, 0)} of all`
@@ -60,12 +62,14 @@ function StatTiles({ stats }: { stats: Stats }) {
         label="CT scans analysed"
         value={jobs.done}
         icon={ScanLine}
+        tone="blue"
         hint={`${jobs.running} running · ${jobs.queued} queued · ${jobs.failed} failed`}
       />
       <StatTile
         label="Mean predicted risk"
         value={formatPercent(stats.mean_risk)}
         icon={Activity}
+        tone="navy"
         hint={`Clinical ${formatPercent(stats.mean_clinical_risk)} · fused ${formatPercent(stats.mean_fused_risk)}`}
       />
     </div>
@@ -139,23 +143,21 @@ function RecentAssessments() {
     <Table>
       <TableHeader>
         <TableRow>
-          <TableHead>When</TableHead>
-          <TableHead>Patient</TableHead>
-          <TableHead>Predicted risk</TableHead>
-          <TableHead className="hidden md:table-cell">Basis</TableHead>
+          <TableHead>ID</TableHead>
+          <TableHead>Patient code</TableHead>
+          <TableHead className="hidden sm:table-cell">Date</TableHead>
+          <TableHead className="text-right">Predicted risk</TableHead>
+          <TableHead className="hidden text-right md:table-cell">Clinical / fused</TableHead>
+          <TableHead>Risk band</TableHead>
+          <TableHead className="text-right">
+            <span className="sr-only">Actions</span>
+          </TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
         {items.map((a) => (
           <TableRow key={a.id}>
-            <TableCell className="whitespace-nowrap text-muted-foreground">
-              <Link
-                href={`/assessments/${a.id}`}
-                className="underline-offset-4 hover:text-foreground hover:underline"
-              >
-                {formatDateTime(a.created_at)}
-              </Link>
-            </TableCell>
+            <TableCell className="font-mono text-xs text-muted-foreground">#{a.id}</TableCell>
             <TableCell>
               <Link
                 href={`/patients/${a.patient_id}`}
@@ -164,11 +166,25 @@ function RecentAssessments() {
                 {a.patient_code}
               </Link>
             </TableCell>
-            <TableCell>
-              <RiskBadge risk={a.risk} band={a.risk_band} />
+            <TableCell className="hidden whitespace-nowrap text-muted-foreground sm:table-cell">
+              {formatDateTime(a.created_at)}
             </TableCell>
-            <TableCell className="hidden text-muted-foreground md:table-cell">
-              {a.fused_risk !== null ? "Clinical + CT (fused)" : "Clinical"}
+            <TableCell className="text-right font-semibold tabular-nums">
+              {formatPercent(a.risk)}
+            </TableCell>
+            <TableCell className="hidden text-right text-muted-foreground tabular-nums md:table-cell">
+              {formatPercent(a.clinical_risk)} /{" "}
+              {a.fused_risk !== null ? formatPercent(a.fused_risk) : "—"}
+            </TableCell>
+            <TableCell>
+              <RiskBadge risk={null} band={a.risk_band} size="sm" />
+            </TableCell>
+            <TableCell className="text-right">
+              <Button asChild variant="outline" size="sm">
+                <Link href={`/assessments/${a.id}`} aria-label={`View assessment ${a.id}`}>
+                  <Eye aria-hidden /> View
+                </Link>
+              </Button>
             </TableCell>
           </TableRow>
         ))}
@@ -236,7 +252,10 @@ export function DashboardView() {
       <Card>
         <CardHeader>
           <CardTitle>Recent assessments</CardTitle>
-          <CardDescription>The eight most recent, newest first</CardDescription>
+          <CardDescription>
+            The eight most recent, newest first. Risk is the fused risk when a CT score was used,
+            else the clinical risk.
+          </CardDescription>
           <CardAction>
             <Button asChild variant="ghost" size="sm">
               <Link href="/patients">

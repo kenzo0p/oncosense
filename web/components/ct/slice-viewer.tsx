@@ -1,19 +1,27 @@
 "use client"
 
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Crosshair, Eye, EyeOff, Minus, Plus, RotateCcw } from "lucide-react"
-import { useCallback, useEffect, useRef, useState } from "react"
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  ChevronLeft,
+  ChevronRight,
+  Crosshair,
+  Hand,
+  Layers,
+  Maximize,
+  Minimize,
+  Minus,
+  Plus,
+  RotateCcw,
+  SlidersHorizontal,
+} from "lucide-react"
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 
 import { QueryError } from "@/components/states"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Slider } from "@/components/ui/slider"
@@ -30,6 +38,7 @@ import {
   ZOOM_LEVELS,
 } from "@/lib/ct-job"
 import { humanize } from "@/lib/format"
+import { cn } from "@/lib/utils"
 
 // The API's heatmaps use the inferno colour map (`heatmap_encoding`): its legend.
 const INFERNO = "linear-gradient(to right, #000004, #420a68, #932667, #dd513a, #fca50a, #fcffa4)"
@@ -166,7 +175,7 @@ function SliceCanvas({
         role="group"
         aria-roledescription="slice viewer"
         aria-label={`${humanize(plane)} slice ${view.index + 1} of ${count}, nodule ${nodule}. Arrow keys or the mouse wheel change the slice; plus and minus zoom.`}
-        className="relative w-full overflow-hidden rounded-lg border bg-black outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-[pannable=true]:cursor-grab data-[panning=true]:cursor-grabbing"
+        className="relative w-full overflow-hidden rounded-lg border border-border/60 bg-black outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-[pannable=true]:cursor-grab data-[panning=true]:cursor-grabbing"
         data-pannable={view.zoom > 1}
         style={{ aspectRatio: `${data.width} / ${data.height}`, touchAction: "none" }}
         onKeyDown={(e) => {
@@ -234,78 +243,109 @@ function SliceCanvas({
   )
 }
 
-function Controls({
+type OnView = (change: Partial<View> | ((v: View) => Partial<View>)) => void
+
+/** A section of the right-hand panel. */
+function Panel({
+  title,
+  icon: Icon,
+  children,
+}: {
+  title: string
+  icon: typeof Layers
+  children: React.ReactNode
+}) {
+  return (
+    <section className="space-y-4 rounded-xl border bg-card p-4">
+      <h3 className="flex items-center gap-2 text-sm font-semibold">
+        <Icon className="size-4 text-primary" aria-hidden /> {title}
+      </h3>
+      {children}
+    </section>
+  )
+}
+
+/** Grad-CAM on or off, its opacity and its legend. */
+function VisualizationPanel({ data, view, onView }: { data: Slices; view: View; onView: OnView }) {
+  return (
+    <Panel title="Visualization" icon={Layers}>
+      <div className="flex items-center justify-between gap-3">
+        <Label htmlFor="heatmap-toggle">Grad-CAM heatmap</Label>
+        <button
+          id="heatmap-toggle"
+          type="button"
+          role="switch"
+          aria-checked={view.showHeatmap}
+          onClick={() => onView((v) => ({ showHeatmap: !v.showHeatmap }))}
+          className={cn(
+            "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+            view.showHeatmap ? "border-primary bg-primary" : "border-border bg-muted"
+          )}
+        >
+          <span
+            aria-hidden
+            className={cn(
+              "inline-block size-4.5 rounded-full bg-white shadow transition-transform",
+              view.showHeatmap ? "translate-x-5.5" : "translate-x-0.5"
+            )}
+          />
+        </button>
+      </div>
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <Label htmlFor="heatmap-opacity">Heatmap opacity</Label>
+          <span className="text-sm text-muted-foreground tabular-nums">{view.opacity}%</span>
+        </div>
+        <Slider
+          id="heatmap-opacity"
+          min={0}
+          max={100}
+          step={5}
+          value={[view.opacity]}
+          disabled={!view.showHeatmap}
+          onValueChange={([v]) => onView({ opacity: v })}
+          aria-label="Heatmap opacity"
+        />
+      </div>
+      <div className="space-y-1.5">
+        <p className="text-xs font-medium">{HEATMAP_CAPTION}</p>
+        <div aria-hidden className="h-2 w-full rounded-full" style={{ background: INFERNO }} />
+        <div className="flex justify-between text-xs text-muted-foreground">
+          <span>Least</span>
+          <span>Most</span>
+        </div>
+        <p className="text-xs text-muted-foreground">{data.interpretation}</p>
+      </div>
+    </Panel>
+  )
+}
+
+const PAN_STEP = 0.1 // of the canvas size
+
+/** Zoom, pan, nodule centre and reset. */
+function ViewerControls({
   data,
   view,
   onView,
+  fullscreen,
+  onFullscreen,
 }: {
   data: Slices
   view: View
-  onView: (change: Partial<View> | ((v: View) => Partial<View>)) => void
+  onView: OnView
+  fullscreen: boolean
+  onFullscreen: () => void
 }) {
   const atMin = view.zoom <= ZOOM_LEVELS[0]
   const atMax = view.zoom >= ZOOM_LEVELS.at(-1)!
+  const pan = (dx: number, dy: number) =>
+    onView((v) => ({ pan: clampPan({ x: v.pan.x + dx, y: v.pan.y + dy }, v.zoom) }))
+  const zoomed = view.zoom > 1
   return (
-    <div className="space-y-6">
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <Label htmlFor="slice-index">Slice</Label>
-          <span className="text-sm text-muted-foreground tabular-nums">
-            {view.index + 1} / {data.n_slices}
-          </span>
-        </div>
-        <Slider
-          id="slice-index"
-          min={0}
-          max={Math.max(0, data.n_slices - 1)}
-          step={1}
-          value={[view.index]}
-          onValueChange={([v]) => onView({ index: v })}
-          aria-label="Slice"
-        />
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => onView({ index: data.centre_index })}
-          disabled={view.index === data.centre_index}
-        >
-          <Crosshair aria-hidden /> Nodule centre
-        </Button>
-      </div>
-
-      <div className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <Label htmlFor="heatmap-opacity">Heatmap</Label>
-          <Button
-            variant="outline"
-            size="sm"
-            aria-pressed={view.showHeatmap}
-            onClick={() => onView((v) => ({ showHeatmap: !v.showHeatmap }))}
-          >
-            {view.showHeatmap ? <Eye aria-hidden /> : <EyeOff aria-hidden />}
-            {view.showHeatmap ? "On" : "Off"}
-          </Button>
-        </div>
-        <div className="flex items-center gap-3">
-          <Slider
-            id="heatmap-opacity"
-            min={0}
-            max={100}
-            step={5}
-            value={[view.opacity]}
-            disabled={!view.showHeatmap}
-            onValueChange={([v]) => onView({ opacity: v })}
-            aria-label="Heatmap opacity"
-          />
-          <span className="w-10 text-right text-sm text-muted-foreground tabular-nums">
-            {view.opacity}%
-          </span>
-        </div>
-      </div>
-
-      <div className="space-y-3">
-        <Label>Zoom</Label>
-        <div className="flex items-center gap-2">
+    <Panel title="Viewer controls" icon={SlidersHorizontal}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm">Zoom</span>
+        <div className="flex items-center gap-1.5">
           <Button
             variant="outline"
             size="icon-sm"
@@ -320,7 +360,7 @@ function Controls({
           >
             <Minus aria-hidden />
           </Button>
-          <span className="w-10 text-center text-sm tabular-nums" aria-live="polite">
+          <span className="w-9 text-center text-sm tabular-nums" aria-live="polite">
             {view.zoom}×
           </span>
           <Button
@@ -332,33 +372,133 @@ function Controls({
           >
             <Plus aria-hidden />
           </Button>
+        </div>
+      </div>
+      <div className="space-y-2">
+        <div className="flex items-center gap-2 text-sm">
+          <Hand className="size-4 text-muted-foreground" aria-hidden /> Pan
+        </div>
+        <div className="grid w-fit grid-cols-3 gap-1" role="group" aria-label="Pan">
+          <span />
           <Button
-            variant="ghost"
-            size="sm"
-            disabled={atMin && view.pan.x === 0 && view.pan.y === 0}
-            onClick={() => onView({ zoom: 1, pan: { x: 0, y: 0 } })}
+            variant="outline"
+            size="icon-sm"
+            aria-label="Move the view up"
+            disabled={!zoomed}
+            onClick={() => pan(0, PAN_STEP)}
           >
-            <RotateCcw aria-hidden /> Reset
+            <ArrowUp aria-hidden />
           </Button>
+          <span />
+          <Button
+            variant="outline"
+            size="icon-sm"
+            aria-label="Move the view left"
+            disabled={!zoomed}
+            onClick={() => pan(PAN_STEP, 0)}
+          >
+            <ArrowLeft aria-hidden />
+          </Button>
+          <span />
+          <Button
+            variant="outline"
+            size="icon-sm"
+            aria-label="Move the view right"
+            disabled={!zoomed}
+            onClick={() => pan(-PAN_STEP, 0)}
+          >
+            <ArrowRight aria-hidden />
+          </Button>
+          <span />
+          <Button
+            variant="outline"
+            size="icon-sm"
+            aria-label="Move the view down"
+            disabled={!zoomed}
+            onClick={() => pan(0, -PAN_STEP)}
+          >
+            <ArrowDown aria-hidden />
+          </Button>
+          <span />
         </div>
         <p className="text-xs text-muted-foreground">
-          Drag the image to move around when zoomed in.
+          {zoomed ? "Or drag the image." : "Zoom in to pan."}
         </p>
       </div>
-
-      <div className="space-y-2">
-        <p className="text-sm font-medium">{HEATMAP_CAPTION}</p>
-        <div
-          aria-hidden
-          className="h-2.5 w-full max-w-64 rounded-full"
-          style={{ background: INFERNO }}
-        />
-        <div className="flex max-w-64 justify-between text-xs text-muted-foreground">
-          <span>Least</span>
-          <span>Most</span>
-        </div>
-        <p className="text-xs text-muted-foreground">{data.interpretation}</p>
+      <div className="grid gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          className="justify-start"
+          onClick={() => onView({ index: data.centre_index })}
+          disabled={view.index === data.centre_index}
+        >
+          <Crosshair aria-hidden /> Nodule centre
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          className="justify-start"
+          disabled={atMin && view.pan.x === 0 && view.pan.y === 0}
+          onClick={() => onView({ zoom: 1, pan: { x: 0, y: 0 } })}
+        >
+          <RotateCcw aria-hidden /> Reset view
+        </Button>
+        <Button variant="outline" size="sm" className="justify-start" onClick={onFullscreen}>
+          {fullscreen ? <Minimize aria-hidden /> : <Maximize aria-hidden />}
+          {fullscreen ? "Exit full screen" : "Full screen"}
+        </Button>
       </div>
+    </Panel>
+  )
+}
+
+/** Previous, slider, next and where you are. */
+function SliceBar({
+  plane,
+  data,
+  view,
+  onView,
+}: {
+  plane: Plane
+  data: Slices
+  view: View
+  onView: OnView
+}) {
+  const last = Math.max(0, data.n_slices - 1)
+  return (
+    <div className="flex items-center gap-3 border-t px-4 py-3">
+      <Button
+        variant="outline"
+        size="icon-sm"
+        aria-label="Previous slice"
+        disabled={view.index <= 0}
+        onClick={() => onView((v) => ({ index: clampSlice(v.index - 1, data.n_slices) }))}
+      >
+        <ChevronLeft aria-hidden />
+      </Button>
+      <Slider
+        id="slice-index"
+        min={0}
+        max={last}
+        step={1}
+        value={[view.index]}
+        onValueChange={([v]) => onView({ index: v })}
+        aria-label="Slice"
+        className="flex-1"
+      />
+      <Button
+        variant="outline"
+        size="icon-sm"
+        aria-label="Next slice"
+        disabled={view.index >= last}
+        onClick={() => onView((v) => ({ index: clampSlice(v.index + 1, data.n_slices) }))}
+      >
+        <ChevronRight aria-hidden />
+      </Button>
+      <span className="min-w-28 text-right text-xs text-muted-foreground tabular-nums">
+        {humanize(plane)} · {view.index + 1} / {data.n_slices}
+      </span>
     </div>
   )
 }
@@ -370,8 +510,31 @@ const DEFAULT_VIEW: Omit<View, "index"> = {
   pan: { x: 0, y: 0 },
 }
 
+function subscribeFullscreen(onChange: () => void) {
+  document.addEventListener("fullscreenchange", onChange)
+  return () => document.removeEventListener("fullscreenchange", onChange)
+}
+
+const PANEL_ID = "slice-viewer-panel"
+
+/** Whether the viewer panel is full screen, and a toggle (one viewer per page). */
+function useFullscreen() {
+  const active = useSyncExternalStore(
+    subscribeFullscreen,
+    () => document.fullscreenElement?.id === PANEL_ID,
+    () => false
+  )
+  const toggle = useCallback(() => {
+    if (document.fullscreenElement) void document.exitFullscreen?.()
+    else void document.getElementById(PANEL_ID)?.requestFullscreen?.()
+  }, [])
+  return [active, toggle] as const
+}
+
 /**
- * One nodule's patch, slice by slice, on a canvas with its Grad-CAM heatmap on top.
+ * One nodule's patch, slice by slice, on a canvas with its Grad-CAM heatmap on top: the
+ * workspace's centre panel (plane tabs, viewer, slice bar) and its right-hand panel
+ * (visualization and viewer controls), as two siblings for the workspace grid.
  * Every plane of the nodule is fetched at once and kept (query + decoded images), so
  * switching plane or going back to a nodule is instant; each stack remembers its slice.
  */
@@ -382,6 +545,7 @@ export function SliceViewer({ jobId, nodule }: { jobId: string; nodule: number }
   const [settings, setSettings] = useState(DEFAULT_VIEW)
   const [indices, setIndices] = useState<Record<string, number>>({})
   const key = stackKey(jobId, nodule, plane)
+  const [fullscreen, toggleFullscreen] = useFullscreen()
 
   // Fetch and decode the other planes in the background.
   useEffect(() => {
@@ -397,8 +561,8 @@ export function SliceViewer({ jobId, nodule }: { jobId: string; nodule: number }
   const index = data ? clampSlice(indices[key] ?? data.centre_index, data.n_slices) : 0
   const view: View = { ...settings, index }
 
-  const onView = useCallback(
-    (change: Partial<View> | ((v: View) => Partial<View>)) => {
+  const onView = useCallback<OnView>(
+    (change) => {
       const current: View = { ...settings, index }
       const next = typeof change === "function" ? change(current) : change
       const { index: newIndex, ...rest } = next
@@ -409,60 +573,100 @@ export function SliceViewer({ jobId, nodule }: { jobId: string; nodule: number }
   )
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Nodule {nodule}: slices and Grad-CAM</CardTitle>
-        <CardDescription>
-          The patch the model scored, with its Grad-CAM heatmap drawn on top.
-        </CardDescription>
-        <CardAction>
-          <Tabs value={plane} onValueChange={(v) => setPlane(v as Plane)}>
-            <TabsList aria-label="Plane">
-              {PLANES.map((p) => (
-                <TabsTrigger key={p} value={p}>
-                  {humanize(p)}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-        </CardAction>
-      </CardHeader>
-      <CardContent>
+    <>
+      <section
+        id={PANEL_ID}
+        aria-labelledby="slice-viewer-title"
+        className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+          <div className="min-w-0">
+            <h2 id="slice-viewer-title" className="truncate text-sm font-semibold">
+              Nodule {nodule}: slices and Grad-CAM
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              The patch the model scored, with its Grad-CAM heatmap on top.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Tabs value={plane} onValueChange={(v) => setPlane(v as Plane)}>
+              <TabsList aria-label="Plane">
+                {PLANES.map((p) => (
+                  <TabsTrigger
+                    key={p}
+                    value={p}
+                    className="data-[state=active]:bg-primary! data-[state=active]:text-primary-foreground!"
+                  >
+                    {humanize(p)}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={fullscreen ? "Exit full screen" : "Full screen viewer"}
+              onClick={toggleFullscreen}
+            >
+              {fullscreen ? <Minimize aria-hidden /> : <Maximize aria-hidden />}
+            </Button>
+          </div>
+        </div>
         {slices.isPending ? (
           <div
-            className="grid gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,18rem)]"
+            className="flex flex-1 items-center justify-center p-4"
             aria-busy="true"
             aria-label="Loading slices"
           >
-            <Skeleton className="aspect-square w-full max-w-[32rem]" />
-            <div className="space-y-3">
-              <Skeleton className="h-4 w-40" />
-              <Skeleton className="h-4 w-full" />
-              <Skeleton className="h-4 w-3/4" />
-            </div>
+            <Skeleton className="aspect-square w-full max-w-[min(100%,54vh)]" />
           </div>
         ) : slices.isError ? (
-          <QueryError
-            error={slices.error}
-            title="Could not load the slices"
-            onRetry={() => slices.refetch()}
-          />
-        ) : (
-          <div className="grid items-start gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,18rem)]">
-            <div className="w-full max-w-[32rem]">
-              <SliceCanvas
-                jobId={jobId}
-                nodule={nodule}
-                plane={plane}
-                data={slices.data}
-                view={view}
-                onView={onView}
-              />
-            </div>
-            <Controls data={slices.data} view={view} onView={onView} />
+          <div className="p-4">
+            <QueryError
+              error={slices.error}
+              title="Could not load the slices"
+              onRetry={() => slices.refetch()}
+            />
           </div>
+        ) : (
+          <>
+            <div className="flex flex-1 items-center justify-center bg-background/60 p-4">
+              <div
+                className="w-full"
+                style={{
+                  maxWidth: fullscreen ? "min(100%, calc(100vh - 10rem))" : "min(100%, 54vh)",
+                }}
+              >
+                <SliceCanvas
+                  jobId={jobId}
+                  nodule={nodule}
+                  plane={plane}
+                  data={slices.data}
+                  view={view}
+                  onView={onView}
+                />
+              </div>
+            </div>
+            <SliceBar plane={plane} data={slices.data} view={view} onView={onView} />
+          </>
         )}
-      </CardContent>
-    </Card>
+      </section>
+      <aside className="space-y-4" aria-label="Viewer settings">
+        {slices.data ? (
+          <>
+            <VisualizationPanel data={slices.data} view={view} onView={onView} />
+            <ViewerControls
+              data={slices.data}
+              view={view}
+              onView={onView}
+              fullscreen={fullscreen}
+              onFullscreen={toggleFullscreen}
+            />
+          </>
+        ) : (
+          <Skeleton className="h-64 w-full rounded-xl" />
+        )}
+      </aside>
+    </>
   )
 }

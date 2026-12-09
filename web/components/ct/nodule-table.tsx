@@ -42,20 +42,25 @@ export function NoduleTable({
   selectable,
   selected,
   onSelect,
+  compact = false,
 }: {
   nodules: readonly Nodule[]
   selectable: boolean
   selected: number | null
   onSelect: (id: number) => void
+  /** For a narrow panel: the location goes under the size. */
+  compact?: boolean
 }) {
   return (
     <Table aria-label="Nodules">
       <TableHeader>
         <TableRow>
-          <TableHead className="w-12">ID</TableHead>
-          <TableHead>Location x, y, z (mm)</TableHead>
-          <TableHead>Diameter</TableHead>
-          <TableHead className="text-right">Malignancy probability</TableHead>
+          <TableHead className="w-10">#</TableHead>
+          {!compact && <TableHead>Location x, y, z (mm)</TableHead>}
+          <TableHead>{compact ? "Size, location" : "Diameter"}</TableHead>
+          <TableHead className="text-right">
+            {compact ? "Score" : "Malignancy probability"}
+          </TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -68,6 +73,7 @@ export function NoduleTable({
               aria-selected={selectable ? isSelected : undefined}
               tabIndex={selectable ? 0 : undefined}
               className={cn(
+                isSelected && "bg-primary/15! shadow-[inset_3px_0_0_var(--primary)]",
                 selectable &&
                   "cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
               )}
@@ -84,11 +90,19 @@ export function NoduleTable({
               }
             >
               <TableCell className="font-medium">{n.id}</TableCell>
+              {!compact && (
+                <TableCell className="tabular-nums">
+                  {mm(n.x)}, {mm(n.y)}, {mm(n.z)}
+                </TableCell>
+              )}
               <TableCell className="tabular-nums">
-                {mm(n.x)}, {mm(n.y)}, {mm(n.z)}
-              </TableCell>
-              <TableCell className="tabular-nums">
-                {n.diameter_mm === null ? "—" : `${mm(n.diameter_mm)} mm`}
+                <span>{n.diameter_mm === null ? "—" : `${mm(n.diameter_mm)} mm`}</span>
+                {compact && (
+                  <span className="block text-[11px] text-muted-foreground">
+                    <span className="sr-only">at x, y, z (mm) </span>
+                    {mm(n.x)}, {mm(n.y)}, {mm(n.z)}
+                  </span>
+                )}
               </TableCell>
               <TableCell className="text-right">
                 <ProbabilityBadge p={n.malignancy_prob} />

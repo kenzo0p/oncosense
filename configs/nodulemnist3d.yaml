@@ -1,0 +1,27 @@
+# Stage 2 nodule malignancy model (3D ResNet-18, as configs/stage2_nodules.yaml) on
+# NoduleMNIST3D: LIDC-IDRI nodules from MedMNIST+ (lungrisk.ct.nodulemnist has the source
+# and the limitation). Its own cohort and split files, never the shared split.
+#   python -m lungrisk.ct.nodulemnist --config configs/nodulemnist3d.yaml
+#   python -m lungrisk.ct.train --config configs/nodulemnist3d.yaml
+extends: stage2_nodules.yaml
+run_name: nodule_resnet3d_nodulemnist3d
+
+nodulemnist3d:
+  npz: data/raw/nodulemnist3d/nodulemnist3d_64.npz # md5 c47c5b7d457bf6332200d2ea6d64ecd8
+
+data:
+  nodule_patients: data/processed/nodulemnist3d/patients.csv
+  patches_dir: data/processed/nodulemnist3d
+  splits_json: data/processed/nodulemnist3d/splits.json
+  caveat: >-
+    NoduleMNIST3D (LIDC-IDRI via MedMNIST): MedMNIST's train/val/test split, which may
+    not be patient-level (the file has no patient IDs, so overlap was not checked). Report
+    as a nodule-level split; not the shared split and not fused with the clinical risk.
+
+split:
+  file: data/processed/nodulemnist3d/splits.csv # this cohort's own train/test (gitignored)
+
+train:
+  dataset: nodulemnist3d
+  epochs: 30 # engineering choice for a CPU / Apple-GPU run; early stopping still applies
+  device: mps # Apple GPU (auto picks CUDA or else CPU)

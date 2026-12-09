@@ -1,0 +1,4 @@
+2026-12-09 16:34:59 | INFO    | lungrisk.common.tracking | Started run nodule_resnet3d_nodulemnist3d (seed=42) -> reports/runs/20261209-163459_nodule_resnet3d_nodulemnist3d
+2026-12-09 16:35:00 | INFO    | lungrisk.__main__ | resnet18_3d on nodulemnist3d: 1158 / 165 / 310 train / val / test patches, device mps, mixed precision off
+2026-12-09 16:53:09 | INFO    | lungrisk.__main__ | epoch 0: train_loss 0.8809 val_auc 0.7689 (best)
+2026-12-09 17:10:25 | INFO    | lungrisk.__main__ | epoch 1: train_loss 0.8220 val_auc 0.7094

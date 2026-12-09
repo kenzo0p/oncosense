@@ -1,0 +1,13 @@
+2026-12-09 13:40:40 | INFO    | lungrisk.common.tracking | Started run clinical_luna25 (seed=42) -> reports/runs/20261209-134040_clinical_luna25
+2026-12-09 13:40:40 | INFO    | lungrisk.__main__ | Patients: 1477 train, 316 validation, 316 test (232 / 50 / 49 positive)
+2026-12-09 13:40:41 | INFO    | lungrisk.common.tracking | val_logistic_regression AUC 0.551 (95% CI 0.458-0.646), Brier 0.1328, n=316
+2026-12-09 13:40:42 | INFO    | lungrisk.common.tracking | test_logistic_regression AUC 0.531 (95% CI 0.441-0.627), Brier 0.1304, n=316
+2026-12-09 13:40:42 | INFO    | lungrisk.__main__ | Primary model (Stage 3, API, SHAP): logistic_regression
+2026-12-09 13:40:43 | INFO    | lungrisk.__main__ | CV fold 0 done (359 held-out patients)
+2026-12-09 13:40:43 | INFO    | lungrisk.__main__ | CV fold 1 done (359 held-out patients)
+2026-12-09 13:40:43 | INFO    | lungrisk.__main__ | CV fold 2 done (358 held-out patients)
+2026-12-09 13:40:43 | INFO    | lungrisk.__main__ | CV fold 3 done (358 held-out patients)
+2026-12-09 13:40:43 | INFO    | lungrisk.__main__ | CV fold 4 done (359 held-out patients)
+2026-12-09 13:40:45 | INFO    | lungrisk.common.tracking | cv_oof AUC 0.567 (95% CI 0.532-0.604), Brier 0.1318, n=1793
+2026-12-09 13:40:46 | INFO    | lungrisk.common.tracking | test AUC 0.531 (95% CI 0.441-0.627), Brier 0.1304, n=316
+2026-12-09 13:40:46 | INFO    | lungrisk.__main__ | Saved model to models/20261209-134040_clinical_luna25/model.joblib

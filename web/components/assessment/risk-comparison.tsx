@@ -105,7 +105,7 @@ export function RiskComparison({
         {disagree && ratio !== null && (
           <div
             role="note"
-            className="flex gap-2.5 rounded-lg border border-notice-border bg-notice p-3 text-sm text-notice-foreground"
+            className="flex gap-2.5 rounded-lg border border-caution-border bg-caution p-3 text-sm text-caution-foreground"
           >
             <Scale className="mt-0.5 size-4 shrink-0" aria-hidden />
             <p>

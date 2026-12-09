@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query"
 import {
+  BookOpen,
   ClipboardPlus,
   FileQuestion,
   FileWarning,
@@ -37,6 +38,53 @@ import { FIELD_LABEL, groupInputs, storedPackYears } from "@/lib/intake"
 
 const SHAP_FALLBACK =
   "SHAP values are in log-odds, relative to the average over the model's reference patients. They describe the model, not biology."
+
+/** Plain-language meanings of the terms on this page. */
+const TERMS: [string, string][] = [
+  [
+    "Predicted risk",
+    "The model's estimated probability of lung cancer for someone with these inputs. It is a research estimate, not a diagnosis: most people with a high predicted risk do not have cancer, and a low one does not rule it out.",
+  ],
+  [
+    "Risk band",
+    "A label (low, intermediate, high) given by cut-offs on the predicted risk. Bands are shown only when the configuration sets cut-offs with a cited source; the source is printed under the gauge.",
+  ],
+  [
+    "PLCOm2012",
+    "A published lung cancer risk model (Tammemägi et al., 2013) computed from the same inputs, shown for comparison. It applies only to people who have ever smoked.",
+  ],
+  [
+    "Fused risk",
+    "When a CT score is used, the clinical risk and the CT score are combined by the Stage 3 fusion model into one probability.",
+  ],
+  [
+    "SHAP value",
+    "How much one input moved this prediction up or down from the model's average, in log-odds (the logarithm of probability / (1 − probability)). It describes what the model associated with higher or lower predicted risk; it says nothing about biology.",
+  ],
+]
+
+function TermsCard() {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <BookOpen className="size-4 text-teal-ink" aria-hidden /> Terms on this page
+        </CardTitle>
+        <CardDescription>What the numbers and labels mean, in plain language.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <dl className="grid gap-x-8 gap-y-4 md:grid-cols-2">
+          {TERMS.map(([term, meaning]) => (
+            <div key={term} className="space-y-1">
+              <dt className="text-sm font-medium">{term}</dt>
+              <dd className="text-sm text-muted-foreground">{meaning}</dd>
+            </div>
+          ))}
+        </dl>
+      </CardContent>
+    </Card>
+  )
+}
 
 function GaugeCard({ result }: { result: ClinicalAssessmentResponse }) {
   const a = result.assessment
@@ -258,6 +306,15 @@ export function AssessmentResultView({ id }: { id: number }) {
         }
       />
 
+      <Alert>
+        <Info aria-hidden />
+        <AlertTitle>A prediction is not a diagnosis</AlertTitle>
+        <AlertDescription>
+          These are probabilities from research models. They cannot confirm or rule out lung cancer,
+          and must not be used to screen, diagnose or treat anyone.
+        </AlertDescription>
+      </Alert>
+
       {result.warnings.length > 0 && (
         <Alert>
           <FileWarning aria-hidden />
@@ -287,6 +344,8 @@ export function AssessmentResultView({ id }: { id: number }) {
         <ShapCard result={result} />
         <InputsCard result={result} />
       </div>
+
+      <TermsCard />
 
       <p className="text-xs text-muted-foreground">
         {result.disclaimer} PLCOm2012 source: {result.plco_source}
