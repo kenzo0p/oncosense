@@ -3,11 +3,21 @@
 # Source: Tammemägi MC, Katki HA, Hocking WG, Church TR, Caporaso N, Kvale PA,
 #   Chaturvedi AK, Silvestri GA, Riley TL, Commins J, Berg CD. Selection criteria for
 #   lung-cancer screening. N Engl J Med. 2013;368(8):728-736.
-#   doi:10.1056/NEJMoa1211776 (PMID 23425165)
+#   doi:10.1056/NEJMoa1211776 (PMID 23425165). Values copied from Table 2 and its
+#   footnotes in the NIH author manuscript (PMC3929969, NIHMS547647).
 #
-# PASTE EVERY VALUE FROM THE PAPER. Nothing here may be guessed (CLAUDE.md). While any
-# value is null, lungrisk.clinical.plco refuses to compute a probability, and the
-# synthetic cohort (outcomes drawn from this model) cannot be generated.
+# Checked against two later restatements of the same model, which agree with Table 2 on
+# every value except two race groups (see race_ethnicity):
+#   [2014] Tammemägi MC, Church TR, Hocking WG, Silvestri GA, Kvale PA, Riley TL, et al.
+#     Evaluation of the lung cancer risks at which to screen ever- and never-smokers:
+#     screening rules applied to the PLCO and NLST cohorts. PLoS Med. 2014;11(12):e1001764.
+#     doi:10.1371/journal.pmed.1001764 (PMID 25460915), Table S1 (file S4).
+#   [2017] ten Haaf K, Jeon J, Tammemägi MC, Han SS, Kong CY, Plevritis SK, et al. Risk
+#     prediction models for selection of lung cancer screening candidates: a retrospective
+#     validation study. PLoS Med. 2017;14(4):e1002277. doi:10.1371/journal.pmed.1002277,
+#     S1 Appendix, Table C.
+# Nothing here may be guessed (CLAUDE.md). While any value is null,
+# lungrisk.clinical.plco refuses to compute a probability.
 #
 #   logit       = intercept + sum of the terms below
 #   probability = 1 / (1 + exp(-logit))
@@ -18,51 +28,79 @@
 #   indicator: coefficient * x                      (x is 0/1)
 #   power:     coefficient * ((x / scale) ** exponent - centre)
 #   category:  coefficients[x]                      (give the reference group 0)
-# Change a term's form if the paper defines that predictor differently.
 
-intercept: null
+intercept: -4.532506 # Table 2, "Model constant"
 
 terms:
-  age: {form: centred, coefficient: null, centre: null} # years
+  # Table 2 footnote: "Age was centered on 62 years, education was centered on level 4,
+  # body-mass index was centered on 27, duration of smoking was centered on 27 years, and
+  # smoking quit time was centered on 10 years."
+  age: {form: centred, coefficient: 0.0778868, centre: 62} # years
   race_ethnicity:
     form: category
-    # Keys must be race_ethnicity levels of the schema. Check the groups against the
-    # paper; remove or add keys if they differ. Set the reference group to 0.
+    # Self-reported; white is the reference group. "other" has no coefficient, so the
+    # probability is NaN for it.
+    # American Indian / Alaska Native and Native Hawaiian / Pacific Islander: the 2013
+    # manuscript's Table 2 prints 1.027152 (OR 2.793) for Native Hawaiian or Pacific
+    # Islander and 0 (OR 1) for American Indian or Alaskan Native. [2014] (odds ratios and
+    # equation) and [2017] give them the other way round, as used here. [2014] is also
+    # consistent with itself: in its PLCOall2014 model, fitted on the same trial arm,
+    # American Indian or Alaskan Native is again the raised group (OR 2.591) and Native
+    # Hawaiian or Pacific Islander the low one (OR 0.256). The 2013 paper has an erratum
+    # (N Engl J Med 2013;369(4):394, doi:10.1056/NEJMx130031), not read yet: confirm these
+    # two values against it.
     coefficients:
-      white: null
-      black: null
-      hispanic: null
-      asian: null
-      american_indian_alaska_native: null
-      native_hawaiian_pacific_islander: null
-  education: {form: centred, coefficient: null, centre: null} # level 1-6, see the schema
-  bmi: {form: centred, coefficient: null, centre: null} # kg/m^2
-  copd: {form: indicator, coefficient: null}
-  personal_cancer_history: {form: indicator, coefficient: null}
-  family_history_lung_cancer: {form: indicator, coefficient: null}
+      white: 0
+      black: 0.3944778
+      hispanic: -0.7434744
+      asian: -0.466585
+      american_indian_alaska_native: 1.027152
+      native_hawaiian_pacific_islander: 0
+  # Six levels, the same as the schema's (Table 2 footnote): less than high-school graduate
+  # (1), high-school graduate (2), some training after high school (3), some college (4),
+  # college graduate (5), postgraduate or professional degree (6).
+  education: {form: centred, coefficient: -0.0812744, centre: 4}
+  bmi: {form: centred, coefficient: -0.0274194, centre: 27} # kg/m^2
+  copd: {form: indicator, coefficient: 0.3553063}
+  personal_cancer_history: {form: indicator, coefficient: 0.4589971}
+  family_history_lung_cancer: {form: indicator, coefficient: 0.587185}
   smoking_status:
     form: category
-    coefficients: {current: null, former: null} # set the reference group to 0
-  cigarettes_per_day: {form: power, coefficient: null, scale: null, exponent: null, centre: null}
-  smoking_duration: {form: centred, coefficient: null, centre: null} # years smoked
-  years_since_quitting: {form: centred, coefficient: null, centre: null} # 0 for current smokers
+    coefficients: {current: 0.2597431, former: 0} # Table 2: current vs. former
+  # Table 2 footnote: "For smoking intensity, calculate the contribution of the variable to
+  # the model by dividing by 10, exponentiating by the power -1, centering by subtracting
+  # 0.4021541613, and multiplying this number by the beta coefficient of the variable."
+  cigarettes_per_day:
+    {form: power, coefficient: -1.822606, scale: 10, exponent: -1, centre: 0.4021541613}
+  smoking_duration: {form: centred, coefficient: 0.0317321, centre: 27} # years smoked
+  # Years since quitting. None of the three sources prints the value for current smokers
+  # ([2014] and [2017] call it "quit time in former smokers"); the schema codes current
+  # smokers as 0 (lungrisk.clinical.features), and the term is applied to them with that
+  # value.
+  years_since_quitting: {form: centred, coefficient: -0.0308572, centre: 10}
 
 # One person and the probability the paper (or its published calculator) gives for them.
 # tests/test_clinical_plco.py checks the implementation against it; the test is skipped
 # until every value below is set.
 worked_example:
-  source: null # where the example comes from (table / page / calculator)
+  source: >-
+    Tammemägi MC, et al. PLoS Med. 2014;11(12):e1001764 (doi:10.1371/journal.pmed.1001764),
+    Results, paragraph before Figure 4: aged 55, graduate degree, BMI 32, no personal
+    history of cancer, no family history of lung cancer, no COPD, white, former smoker who
+    quit 14 years ago and smoked on average 20 cigarettes a day for 30 years: "a 6-y lung
+    cancer risk of 0.004". "Graduate degree" is taken as education level 6 (postgraduate
+    or professional degree); level 5 also rounds to 0.004.
   inputs:
-    age: null
-    race_ethnicity: null
-    education: null
-    bmi: null
-    copd: null
-    personal_cancer_history: null
-    family_history_lung_cancer: null
-    smoking_status: null
-    cigarettes_per_day: null
-    smoking_duration: null
-    years_since_quitting: null
-  probability: null # 6-year probability as a fraction (e.g. 0.0151 for 1.51%)
-  tolerance: null # half a unit of the last digit the source reports (e.g. 0.00005)
+    age: 55
+    race_ethnicity: white
+    education: 6
+    bmi: 32
+    copd: 0
+    personal_cancer_history: 0
+    family_history_lung_cancer: 0
+    smoking_status: former
+    cigarettes_per_day: 20
+    smoking_duration: 30
+    years_since_quitting: 14
+  probability: 0.004 # printed with 3 decimals
+  tolerance: 0.0005 # half a unit of the last digit printed

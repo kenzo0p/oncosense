@@ -2,7 +2,14 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-@custom-variant dark (&:is(.dark *));
+/* Dark mode is for the screen only: printed pages always use the light colours. */
+@custom-variant dark {
+  @media screen {
+    &:is(.dark *) {
+      @slot;
+    }
+  }
+}
 
 @theme inline {
   --color-background: var(--background);
@@ -118,55 +125,57 @@
   --sidebar-ring: #257de0;
 }
 
-.dark {
-  --brand: #338ced;
-  --background: #0b0b0b;
-  --foreground: #efefef;
-  --card: #191919;
-  --card-foreground: #efefef;
-  --popover: #1f1f1f;
-  --popover-foreground: #efefef;
-  --primary: var(--brand);
-  --primary-foreground: #0b0b0b;
-  --secondary: #262626;
-  --secondary-foreground: #efefef;
-  --muted: #232323;
-  --muted-foreground: #9c9c9c;
-  --accent: oklch(0.3 0.05 255);
-  --accent-foreground: #efefef;
-  --destructive: oklch(0.704 0.191 22.2);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: #338ced;
-  --chart-1: #338ced;
-  --chart-2: #e76624;
-  --chart-3: #00a888;
-  --chart-4: #9887ef;
-  --chart-5: #e24d8b;
-  --chart-grid: #303030;
-  --chart-axis: #474747;
-  --chart-reference: #8a8a8a;
-  --risk-low: #0aac23;
-  --risk-intermediate: #fbb315;
-  --risk-high: #dc3c3d;
-  --risk-none: #8a8a8a;
-  --risk-low-ink: #53c556;
-  --risk-intermediate-ink: #fbb315;
-  --risk-high-ink: #f07071;
-  --risk-none-ink: #b0b0b0;
-  --shap-higher: #dc3c3d;
-  --shap-lower: #338ced;
-  --notice: oklch(0.28 0.05 80);
-  --notice-foreground: oklch(0.9 0.08 85);
-  --notice-border: oklch(0.45 0.08 80);
-  --sidebar: #121212;
-  --sidebar-foreground: #efefef;
-  --sidebar-primary: var(--brand);
-  --sidebar-primary-foreground: #0b0b0b;
-  --sidebar-accent: oklch(0.3 0.05 255);
-  --sidebar-accent-foreground: #efefef;
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: #338ced;
+@media screen {
+  .dark {
+    --brand: #338ced;
+    --background: #0b0b0b;
+    --foreground: #efefef;
+    --card: #191919;
+    --card-foreground: #efefef;
+    --popover: #1f1f1f;
+    --popover-foreground: #efefef;
+    --primary: var(--brand);
+    --primary-foreground: #0b0b0b;
+    --secondary: #262626;
+    --secondary-foreground: #efefef;
+    --muted: #232323;
+    --muted-foreground: #9c9c9c;
+    --accent: oklch(0.3 0.05 255);
+    --accent-foreground: #efefef;
+    --destructive: oklch(0.704 0.191 22.2);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: #338ced;
+    --chart-1: #338ced;
+    --chart-2: #e76624;
+    --chart-3: #00a888;
+    --chart-4: #9887ef;
+    --chart-5: #e24d8b;
+    --chart-grid: #303030;
+    --chart-axis: #474747;
+    --chart-reference: #8a8a8a;
+    --risk-low: #0aac23;
+    --risk-intermediate: #fbb315;
+    --risk-high: #dc3c3d;
+    --risk-none: #8a8a8a;
+    --risk-low-ink: #53c556;
+    --risk-intermediate-ink: #fbb315;
+    --risk-high-ink: #f07071;
+    --risk-none-ink: #b0b0b0;
+    --shap-higher: #dc3c3d;
+    --shap-lower: #338ced;
+    --notice: oklch(0.28 0.05 80);
+    --notice-foreground: oklch(0.9 0.08 85);
+    --notice-border: oklch(0.45 0.08 80);
+    --sidebar: #121212;
+    --sidebar-foreground: #efefef;
+    --sidebar-primary: var(--brand);
+    --sidebar-primary-foreground: #0b0b0b;
+    --sidebar-accent: oklch(0.3 0.05 255);
+    --sidebar-accent-foreground: #efefef;
+    --sidebar-border: oklch(1 0 0 / 10%);
+    --sidebar-ring: #338ced;
+  }
 }
 
 @layer base {
@@ -182,6 +191,58 @@
   }
   html {
     @apply font-sans;
+  }
+}
+
+/*
+ * Printing (the assessment result page saves cleanly as PDF): no sidebar, top bar
+ * or buttons; the disclaimer stays; cards are not split across pages.
+ */
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm 12mm;
+  }
+  html,
+  body {
+    background: white;
+    font-size: 12px;
+  }
+  [data-slot="sidebar-gap"],
+  [data-slot="sidebar-container"],
+  [data-slot="sidebar-trigger"],
+  [data-slot="sidebar-rail"] {
+    display: none !important;
+  }
+  [data-slot="sidebar-wrapper"],
+  [data-slot="sidebar-inset"] {
+    display: block !important;
+    min-height: 0 !important;
+  }
+  [data-slot="sidebar-inset"] {
+    background: white !important;
+  }
+  [data-slot="card"] {
+    break-inside: avoid;
+    box-shadow: none;
+    border: 1px solid var(--border);
+  }
+  /* A closed "Show data" toggle cannot be opened on paper. */
+  details:not([open]) {
+    display: none;
+  }
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+  }
+  a {
+    text-decoration: none;
+  }
+  /* Keep the risk colours (badges, gauge, SHAP bars) in the PDF. */
+  * {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
   }
 }
 

@@ -1,14 +1,24 @@
 "use client"
 
 import { useQuery } from "@tanstack/react-query"
-import { ChevronLeft, ChevronRight, ClipboardPlus } from "lucide-react"
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardPlus,
+  Search,
+  X,
+} from "lucide-react"
 import Link from "next/link"
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 
 import { RiskBadge } from "@/components/risk-badge"
 import { EmptyState, QueryError, TableSkeleton } from "@/components/states"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
 import {
   Table,
   TableBody,
@@ -17,15 +27,121 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { useDebouncedValue } from "@/hooks/use-debounced-value"
+import type { PatientSort } from "@/lib/api/endpoints"
 import { patientsQuery } from "@/lib/api/queries"
 import { formatDate, formatDateTime, formatSex } from "@/lib/format"
+import { ariaSort, DEFAULT_SORT, nextSort, type SortState } from "@/lib/patient-sort"
 import { cn } from "@/lib/utils"
 
 const PAGE_SIZE = 20
+const SEARCH_DELAY_MS = 300
+/** The API's limit on the search text. */
+const MAX_SEARCH = 64
+
+function SortableHead({
+  column,
+  state,
+  onSort,
+  className,
+  children,
+}: {
+  column: PatientSort
+  state: SortState
+  onSort: (column: PatientSort) => void
+  className?: string
+  children: ReactNode
+}) {
+  const sorted = ariaSort(state, column)
+  const Icon = sorted === "ascending" ? ArrowUp : sorted === "descending" ? ArrowDown : ArrowUpDown
+  return (
+    <TableHead aria-sort={sorted} className={className}>
+      <button
+        type="button"
+        onClick={() => onSort(column)}
+        className={cn(
+          "-mx-1 inline-flex items-center gap-1 rounded px-1 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+          sorted !== "none" && "text-foreground"
+        )}
+      >
+        {children}
+        <Icon className={cn("size-3.5", sorted === "none" && "opacity-40")} aria-hidden />
+      </button>
+    </TableHead>
+  )
+}
 
 export function PatientsView() {
+  const [search, setSearch] = useState("")
+  const [sort, setSort] = useState<SortState>(DEFAULT_SORT)
   const [page, setPage] = useState(0)
-  const query = useQuery(patientsQuery({ limit: PAGE_SIZE, offset: page * PAGE_SIZE }))
+  const q = useDebouncedValue(search.trim(), SEARCH_DELAY_MS)
+  // Back to the first page when the search or the sort changes.
+  const [pageFor, setPageFor] = useState({ q, sort })
+  if (pageFor.q !== q || pageFor.sort !== sort) {
+    setPageFor({ q, sort })
+    setPage(0)
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="relative max-w-sm">
+        <Search
+          className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+          aria-hidden
+        />
+        <Input
+          type="search"
+          value={search}
+          maxLength={MAX_SEARCH}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search patient codes"
+          aria-label="Search patient codes"
+          className="pr-8 pl-8 [&::-webkit-search-cancel-button]:appearance-none"
+        />
+        {search && (
+          <button
+            type="button"
+            onClick={() => setSearch("")}
+            className="absolute top-1/2 right-2 -translate-y-1/2 rounded text-muted-foreground hover:text-foreground"
+            aria-label="Clear the search"
+          >
+            <X className="size-4" aria-hidden />
+          </button>
+        )}
+      </div>
+      <PatientsTable
+        q={q}
+        sort={sort}
+        onSort={(column) => setSort((s) => nextSort(s, column))}
+        page={page}
+        setPage={setPage}
+      />
+    </div>
+  )
+}
+
+function PatientsTable({
+  q,
+  sort,
+  onSort,
+  page,
+  setPage,
+}: {
+  q: string
+  sort: SortState
+  onSort: (column: PatientSort) => void
+  page: number
+  setPage: (update: (page: number) => number) => void
+}) {
+  const query = useQuery(
+    patientsQuery({
+      limit: PAGE_SIZE,
+      offset: page * PAGE_SIZE,
+      ...(q ? { q } : {}),
+      ...(sort === DEFAULT_SORT ? {} : sort),
+    })
+  )
 
   if (query.isPending) {
     return (
@@ -46,6 +162,16 @@ export function PatientsView() {
     )
   }
   const { items, total } = query.data
+  if (total === 0 && q) {
+    return (
+      <EmptyState
+        icon={Search}
+        title="No matching patients"
+        description={`No patient code contains “${q}”.`}
+        className="py-16"
+      />
+    )
+  }
   if (total === 0) {
     return (
       <EmptyState
@@ -66,13 +192,46 @@ export function PatientsView() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Patient code</TableHead>
-              <TableHead className="hidden sm:table-cell">Age</TableHead>
-              <TableHead className="hidden sm:table-cell">Sex</TableHead>
+              <SortableHead column="code" state={sort} onSort={onSort}>
+                Patient code
+              </SortableHead>
+              <SortableHead
+                column="age"
+                state={sort}
+                onSort={onSort}
+                className="hidden sm:table-cell"
+              >
+                Age
+              </SortableHead>
+              <SortableHead
+                column="sex"
+                state={sort}
+                onSort={onSort}
+                className="hidden sm:table-cell"
+              >
+                Sex
+              </SortableHead>
               <TableHead className="text-right">Assessments</TableHead>
-              <TableHead className="hidden md:table-cell">Last assessed</TableHead>
-              <TableHead>Latest predicted risk</TableHead>
-              <TableHead className="hidden lg:table-cell">Added</TableHead>
+              <SortableHead
+                column="last_assessment"
+                state={sort}
+                onSort={onSort}
+                className="hidden md:table-cell"
+              >
+                Last assessed
+              </SortableHead>
+              {/* Sorted by risk, which orders the bands too and works without cut-offs. */}
+              <SortableHead column="last_risk" state={sort} onSort={onSort}>
+                Latest risk (band)
+              </SortableHead>
+              <SortableHead
+                column="added"
+                state={sort}
+                onSort={onSort}
+                className="hidden lg:table-cell"
+              >
+                Added
+              </SortableHead>
             </TableRow>
           </TableHeader>
           <TableBody>

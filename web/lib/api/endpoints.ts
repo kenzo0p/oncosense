@@ -1,7 +1,8 @@
 /** One typed function per API endpoint the dashboard uses (see `client.ts`). */
 import { z } from "zod"
 
-import { request, type Schemas } from "./client"
+import { request, uploadWithProgress, type Schemas, type UploadOptions } from "./client"
+import type { paths } from "./schema"
 
 export type Health = Schemas["HealthResponse"]
 export type Stats = Schemas["StatsResponse"]
@@ -24,6 +25,9 @@ export type RiskBand = NonNullable<Assessment["risk_band"]>
 export type RiskBandFilter = RiskBand | "unbanded"
 export type Plane = Slices["plane"]
 export type JobStatus = CTJob["status"]
+/** GET /api/patients: a page of patients, searched by code and sorted. */
+export type PatientsParams = NonNullable<paths["/api/patients"]["get"]["parameters"]["query"]>
+export type PatientSort = NonNullable<PatientsParams["sort"]>
 
 export const PLANES: readonly Plane[] = ["axial", "coronal", "sagittal"]
 
@@ -139,7 +143,7 @@ export const api = {
     signal?: AbortSignal
   ) => request<AssessmentsPage>("/api/assessments", { query: q, signal }),
 
-  patients: (q: { limit?: number; offset?: number } = {}, signal?: AbortSignal) =>
+  patients: (q: PatientsParams = {}, signal?: AbortSignal) =>
     request<PatientsPage>("/api/patients", { query: q, signal }),
 
   patient: (id: number, signal?: AbortSignal) =>
@@ -155,7 +159,9 @@ export const api = {
   predictClinical: (body: ClinicalAssessmentRequest) =>
     request<ClinicalAssessmentResponse>("/api/predict/clinical", { method: "POST", json: body }),
 
-  uploadCT: (form: FormData) => request<CTJob>("/api/ct/upload", { method: "POST", form }),
+  /** Upload a scan; `onProgress` follows the bytes sent (see `uploadWithProgress`). */
+  uploadCT: (form: FormData, options: Omit<UploadOptions, "params"> = {}) =>
+    uploadWithProgress<CTJob>("/api/ct/upload", form, options),
 
   ctJob: (jobId: string, signal?: AbortSignal) =>
     request<CTJob>("/api/ct/jobs/{job_id}", { params: { job_id: jobId }, signal }),

@@ -1,7 +1,7 @@
 /** TanStack Query keys and options for every API read, in one place. */
 import { queryOptions } from "@tanstack/react-query"
 
-import { api, type CTJob, type Plane, type RiskBandFilter } from "./endpoints"
+import { api, type CTJob, type PatientsParams, type Plane, type RiskBandFilter } from "./endpoints"
 
 export const keys = {
   health: ["health"] as const,
@@ -20,7 +20,8 @@ export const keys = {
 export const recordKeys = [["stats"], ["assessments"], ["patients"], ["patient"]] as const
 
 const MINUTE = 60_000
-const POLL_MS = 1_500
+/** CT jobs are polled every 2 s while queued or running. */
+export const POLL_MS = 2_000
 
 export const healthQuery = () =>
   queryOptions({
@@ -47,7 +48,7 @@ export const assessmentsQuery = (
     queryFn: ({ signal }) => api.assessments(q, signal),
   })
 
-export const patientsQuery = (q: { limit?: number; offset?: number } = {}) =>
+export const patientsQuery = (q: PatientsParams = {}) =>
   queryOptions({
     queryKey: keys.patients(q),
     queryFn: ({ signal }) => api.patients(q, signal),
@@ -90,6 +91,7 @@ export const ctSlicesQuery = (jobId: string, nodule: number, plane: Plane) =>
     queryKey: keys.ctSlices(jobId, nodule, plane),
     queryFn: ({ signal }) => api.ctSlices(jobId, { nodule, plane }, signal),
     staleTime: Infinity, // a finished job's slices never change
+    gcTime: 30 * MINUTE, // kept while the page is open, so switching back is instant
   })
 
 export const modelMetricsQuery = () =>

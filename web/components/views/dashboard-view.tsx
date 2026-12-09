@@ -1,10 +1,10 @@
 "use client"
 
 import { useQuery } from "@tanstack/react-query"
-import { Activity, ArrowRight, ClipboardPlus, ScanLine, Users } from "lucide-react"
+import { Activity, ArrowRight, ClipboardPlus, ScanLine, TriangleAlert } from "lucide-react"
 import Link from "next/link"
 
-import { ChartData, RiskBandChart, WeeklyChart } from "@/components/charts"
+import { ChartData, RiskBandDonut, WeeklyChart } from "@/components/charts"
 import { StatTile } from "@/components/metric"
 import { RiskBadge } from "@/components/risk-badge"
 import { CardSkeleton, EmptyState, QueryError, TableSkeleton } from "@/components/states"
@@ -35,26 +35,38 @@ const WEEKS = 12
 
 function StatTiles({ stats }: { stats: Stats }) {
   const jobs = stats.ct_jobs
+  const cutoffs = stats.risk_band_cutoffs
+  const high = stats.risk_band_counts.high
   return (
     <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-      <StatTile label="Patients" value={stats.n_patients} icon={Users} hint="Pseudonymous codes" />
       <StatTile
-        label="Assessments"
+        label="Total assessments"
         value={stats.n_assessments}
         icon={ClipboardPlus}
-        hint={`${stats.assessments_per_week.reduce((n, w) => n + w.count, 0)} in the last ${WEEKS} weeks`}
+        hint={`${stats.n_patients} patients · ${stats.assessments_per_week.reduce((n, w) => n + w.count, 0)} in the last ${WEEKS} weeks`}
+      />
+      <StatTile
+        label="High-risk assessments"
+        // Without cited cut-offs there is no "high" band, so no count is shown.
+        value={cutoffs ? high : "—"}
+        icon={TriangleAlert}
+        hint={
+          cutoffs
+            ? `Predicted risk from ${formatPercent(cutoffs.high_from, 0)} · ${formatPercent(stats.n_assessments ? high / stats.n_assessments : null, 0)} of all`
+            : "No risk-band cut-offs are served"
+        }
+      />
+      <StatTile
+        label="CT scans analysed"
+        value={jobs.done}
+        icon={ScanLine}
+        hint={`${jobs.running} running · ${jobs.queued} queued · ${jobs.failed} failed`}
       />
       <StatTile
         label="Mean predicted risk"
         value={formatPercent(stats.mean_risk)}
         icon={Activity}
         hint={`Clinical ${formatPercent(stats.mean_clinical_risk)} · fused ${formatPercent(stats.mean_fused_risk)}`}
-      />
-      <StatTile
-        label="CT jobs done"
-        value={jobs.done}
-        icon={ScanLine}
-        hint={`${jobs.running} running · ${jobs.queued} queued · ${jobs.failed} failed`}
       />
     </div>
   )
@@ -71,8 +83,8 @@ function RiskBandCard({ stats }: { stats: Stats }) {
       <CardContent>
         {cutoffs ? (
           <>
-            <RiskBandChart counts={stats.risk_band_counts} />
-            <p className="mt-2 text-xs text-muted-foreground">
+            <RiskBandDonut counts={stats.risk_band_counts} />
+            <p className="mt-4 text-xs text-muted-foreground">
               Cut-offs: low below {formatPercent(cutoffs.low_below, 0)}, high from{" "}
               {formatPercent(cutoffs.high_from, 0)}. Source: {cutoffs.source}
             </p>

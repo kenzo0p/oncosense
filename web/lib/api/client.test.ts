@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 
-import { API_URL, apiUrl, ApiError, fillPath, request } from "./client"
+import { API_URL, apiUrl, ApiError, fillPath, request, uploadWithProgress } from "./client"
 
 function respond(status: number, body: unknown, contentType = "application/json") {
   const text = typeof body === "string" ? body : JSON.stringify(body)
@@ -81,5 +81,110 @@ describe("request", () => {
     expect(error.isNetworkError).toBe(true)
     expect(error.code).toBe("network_error")
     expect(error.detail).toContain(API_URL)
+  })
+})
+
+/** A stand-in XMLHttpRequest that the test drives by hand. */
+class FakeXhr {
+  static last: FakeXhr
+  method = ""
+  url = ""
+  headers: Record<string, string> = {}
+  body: unknown = null
+  status = 0
+  statusText = ""
+  responseText = ""
+  aborted = false
+  upload: {
+    onprogress: ((e: { lengthComputable: boolean; loaded: number; total: number }) => void) | null
+  } = {
+    onprogress: null,
+  }
+  onload: (() => void) | null = null
+  onerror: (() => void) | null = null
+  onabort: (() => void) | null = null
+  constructor() {
+    FakeXhr.last = this
+  }
+  open(method: string, url: string) {
+    this.method = method
+    this.url = url
+  }
+  setRequestHeader(name: string, value: string) {
+    this.headers[name] = value
+  }
+  send(body: unknown) {
+    this.body = body
+  }
+  abort() {
+    this.aborted = true
+    this.onabort?.()
+  }
+  respond(status: number, body: unknown) {
+    this.status = status
+    this.responseText = JSON.stringify(body)
+    this.onload?.()
+  }
+}
+
+describe("uploadWithProgress", () => {
+  it("posts the form, reports progress and returns the JSON answer", async () => {
+    vi.stubGlobal("XMLHttpRequest", FakeXhr)
+    const progress: number[] = []
+    const form = new FormData()
+    form.append("patient_code", "T-1")
+    const pending = uploadWithProgress("/api/ct/upload", form, {
+      onProgress: (f) => progress.push(f),
+    })
+    const xhr = FakeXhr.last
+    expect(xhr.method).toBe("POST")
+    expect(xhr.url).toBe(`${API_URL}/api/ct/upload`)
+    expect(xhr.body).toBe(form)
+    xhr.upload.onprogress?.({ lengthComputable: true, loaded: 25, total: 100 })
+    xhr.upload.onprogress?.({ lengthComputable: false, loaded: 50, total: 0 }) // ignored
+    xhr.respond(202, { job_id: "abc" })
+    await expect(pending).resolves.toEqual({ job_id: "abc" })
+    expect(progress).toEqual([0.25, 1])
+  })
+
+  it("turns the API's error body into an ApiError", async () => {
+    vi.stubGlobal("XMLHttpRequest", FakeXhr)
+    const pending = uploadWithProgress("/api/ct/upload", new FormData())
+    FakeXhr.last.respond(413, {
+      detail: "Upload is larger than the limit of 2 MB",
+      code: "http_error",
+    })
+    const error = await pending.catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({ status: 413, detail: "Upload is larger than the limit of 2 MB" })
+  })
+
+  it("reports a network failure as code network_error", async () => {
+    vi.stubGlobal("XMLHttpRequest", FakeXhr)
+    const pending = uploadWithProgress("/api/ct/upload", new FormData())
+    FakeXhr.last.onerror?.()
+    await expect(pending).rejects.toMatchObject({ code: "network_error", status: 0 })
+  })
+
+  it("aborts with the signal", async () => {
+    vi.stubGlobal("XMLHttpRequest", FakeXhr)
+    const controller = new AbortController()
+    const pending = uploadWithProgress("/api/ct/upload", new FormData(), {
+      signal: controller.signal,
+    })
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" })
+    expect(FakeXhr.last.aborted).toBe(true)
+  })
+
+  it("does not start when already aborted", async () => {
+    vi.stubGlobal("XMLHttpRequest", FakeXhr)
+    const controller = new AbortController()
+    controller.abort()
+    FakeXhr.last = undefined as unknown as FakeXhr
+    await expect(
+      uploadWithProgress("/api/ct/upload", new FormData(), { signal: controller.signal })
+    ).rejects.toMatchObject({ name: "AbortError" })
+    expect(FakeXhr.last).toBeUndefined()
   })
 })

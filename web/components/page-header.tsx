@@ -15,7 +15,8 @@ export function PageHeader({
         <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
         {description && <p className="max-w-3xl text-sm text-muted-foreground">{description}</p>}
       </div>
-      {actions && <div className="flex shrink-0 flex-wrap gap-2">{actions}</div>}
+      {/* Buttons do nothing on paper. */}
+      {actions && <div className="flex shrink-0 flex-wrap gap-2 print:hidden">{actions}</div>}
     </div>
   )
 }

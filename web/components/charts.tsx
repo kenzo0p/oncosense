@@ -10,6 +10,8 @@
  */
 import type { ReactNode } from "react"
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
@@ -17,6 +19,8 @@ import {
   LabelList,
   Line,
   LineChart,
+  Pie,
+  PieChart,
   ReferenceLine,
   Scatter,
   ScatterChart,
@@ -111,48 +115,81 @@ export function ChartData({
 
 // ---------------------------------------------------------------- risk bands
 
-export function RiskBandChart({ counts }: { counts: Stats["risk_band_counts"] }) {
+/**
+ * Assessments by risk band as a donut (as the dashboard spec asks), read through its
+ * legend: every band is named there with its count and share, so no value is read from
+ * an angle alone. A 2px card-coloured gap separates the segments.
+ */
+export function RiskBandDonut({ counts }: { counts: Stats["risk_band_counts"] }) {
+  const total = BAND_KEYS.reduce((n, k) => n + counts[k], 0)
   const data = BAND_KEYS.map((key) => ({ key, label: BAND_LABEL[key], count: counts[key] }))
+  const shown = data.filter((d) => d.count > 0)
   const config = Object.fromEntries(
     BAND_KEYS.map((k) => [k, { label: BAND_LABEL[k], color: BAND_COLOR[k] }])
   ) satisfies ChartConfig
   return (
-    <>
-      <ChartContainer config={config} className="aspect-auto h-56 w-full">
-        <BarChart
-          data={data}
-          margin={{ top: 20, right: 8, left: -16, bottom: 0 }}
-          barCategoryGap="28%"
-        >
-          <CartesianGrid vertical={false} stroke={GRID} />
-          <XAxis dataKey="label" tickLine={false} axisLine={{ stroke: AXIS }} tick={TICK} />
-          <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={TICK} width={40} />
-          <ChartTooltip
-            cursor={{ fill: "var(--muted)" }}
-            content={({ active, payload }) => {
-              const item = payload?.[0]?.payload as (typeof data)[number] | undefined
-              if (!active || !item) return null
-              return (
-                <TooltipBox
-                  title={item.label}
-                  rows={[{ label: "assessments", value: item.count }]}
-                />
-              )
-            }}
-          />
-          <Bar dataKey="count" radius={[4, 4, 0, 0]} isAnimationActive={false}>
-            {data.map((d) => (
-              <Cell key={d.key} fill={BAND_COLOR[d.key as BandKey]} />
-            ))}
-            <LabelList
-              dataKey="count"
-              position="top"
-              className="fill-foreground text-xs tabular-nums"
+    <div className="flex flex-col items-center gap-4 sm:flex-row lg:flex-col xl:flex-row">
+      <div className="relative size-44 shrink-0">
+        <ChartContainer config={config} className="aspect-square size-44">
+          <PieChart>
+            <ChartTooltip
+              content={({ active, payload }) => {
+                const item = payload?.[0]?.payload as (typeof data)[number] | undefined
+                if (!active || !item) return null
+                return (
+                  <TooltipBox
+                    title={item.label}
+                    rows={[
+                      { label: "assessments", value: item.count, color: BAND_COLOR[item.key] },
+                      { label: "of all", value: formatPercent(item.count / total, 0) },
+                    ]}
+                  />
+                )
+              }}
             />
-          </Bar>
-        </BarChart>
-      </ChartContainer>
-    </>
+            <Pie
+              data={shown.length ? shown : [{ key: "unbanded", label: "None", count: 1 }]}
+              dataKey="count"
+              nameKey="label"
+              innerRadius="62%"
+              outerRadius="100%"
+              startAngle={90}
+              endAngle={-270}
+              stroke="var(--card)"
+              strokeWidth={shown.length > 1 ? 2 : 0}
+              isAnimationActive={false}
+            >
+              {(shown.length ? shown : [{ key: "unbanded" as BandKey }]).map((d) => (
+                <Cell
+                  key={d.key}
+                  fill={shown.length ? BAND_COLOR[d.key as BandKey] : "var(--muted)"}
+                />
+              ))}
+            </Pie>
+          </PieChart>
+        </ChartContainer>
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+          <span className="text-2xl font-semibold tabular-nums">{total}</span>
+          <span className="text-xs text-muted-foreground">assessments</span>
+        </div>
+      </div>
+      <ul className="w-full min-w-0 space-y-2 text-sm" aria-label="Assessments per risk band">
+        {data.map((d) => (
+          <li key={d.key} className="flex items-center gap-2">
+            <span
+              className="size-2.5 shrink-0 rounded-sm"
+              style={{ background: BAND_COLOR[d.key as BandKey] }}
+              aria-hidden
+            />
+            <span className="min-w-0 flex-1 truncate">{d.label}</span>
+            <span className="font-medium tabular-nums">{d.count}</span>
+            <span className="w-10 shrink-0 text-right text-muted-foreground tabular-nums">
+              {total ? formatPercent(d.count / total, 0) : "—"}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }
 
@@ -164,11 +201,7 @@ export function WeeklyChart({ weeks }: { weeks: Stats["assessments_per_week"] })
   return (
     <>
       <ChartContainer config={config} className="aspect-auto h-56 w-full">
-        <BarChart
-          data={data}
-          margin={{ top: 8, right: 8, left: -16, bottom: 0 }}
-          barCategoryGap={2}
-        >
+        <AreaChart data={data} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
           <CartesianGrid vertical={false} stroke={GRID} />
           <XAxis
             dataKey="label"
@@ -180,7 +213,7 @@ export function WeeklyChart({ weeks }: { weeks: Stats["assessments_per_week"] })
           />
           <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={TICK} width={40} />
           <ChartTooltip
-            cursor={{ fill: "var(--muted)" }}
+            cursor={{ stroke: AXIS, strokeWidth: 1 }}
             content={({ active, payload }) => {
               const item = payload?.[0]?.payload as (typeof data)[number] | undefined
               if (!active || !item) return null
@@ -192,13 +225,18 @@ export function WeeklyChart({ weeks }: { weeks: Stats["assessments_per_week"] })
               )
             }}
           />
-          <Bar
+          <Area
+            type="linear"
             dataKey="count"
+            stroke="var(--color-count)"
+            strokeWidth={2}
             fill="var(--color-count)"
-            radius={[4, 4, 0, 0]}
+            fillOpacity={0.1}
+            dot={false}
+            activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)" }}
             isAnimationActive={false}
           />
-        </BarChart>
+        </AreaChart>
       </ChartContainer>
       <ChartData
         caption="Assessments per week"

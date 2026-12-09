@@ -24,12 +24,14 @@ allow this origin (`LUNGRISK_CORS_ORIGINS`, default `http://localhost:3000`).
 | `npm run format` / `format:check` | Prettier (with the Tailwind class sorter)                                                                |
 | `npm run typecheck`               | route types + `tsc --noEmit` (strict)                                                                    |
 | `npm test`                        | Vitest + Testing Library (jsdom), synthetic values only                                                  |
+| `npm run e2e`                     | Playwright (`e2e/`): its own demo API on :8101 and a build on :3101; needs `make demo` first             |
 
 ## Layout
 
 ```
 app/                  routes: / (dashboard), /assessments/new, /assessments/[id], /ct,
-                      /patients, /patients/[id], /performance, /about (/assess redirects)
+                      /patients, /patients/[id], /model, /about (/assess and
+                      /performance redirect)
 components/assessment/ the multi-step intake form, risk gauge, model comparison
 components/shell/     sidebar, top bar, theme toggle, disclaimer and serving-notice banners
 components/views/     one client component per page (TanStack Query for the data)
@@ -62,3 +64,9 @@ lib/ct-form.ts        the CT upload form
   `GET /api/assessments/{id}`: the assessment as the API answered it, SHAP values and
   band cut-offs included.
 - The risk gauge sweeps in on load, except with `prefers-reduced-motion`.
+- The assessment result page prints (or saves as PDF) without the sidebar, top bar or
+  buttons, always in light colours, disclaimer kept (`@media print` in `globals.css`).
+- `/model` marks metrics measured on synthetic data (the demo, or a synthetic cohort,
+  read from the run's saved config) with a "Pipeline test" badge.
+- Docker: `web/Dockerfile` (standalone build; `NEXT_PUBLIC_API_URL` is a build arg) is
+  run with the API by `docker-compose.yml` at the repo root (`make docker`).

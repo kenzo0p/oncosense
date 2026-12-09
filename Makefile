@@ -8,7 +8,7 @@ CT_WORKERS ?= 1
 CT_INPUT ?= data/raw/luna16
 CT_OUTPUT ?= data/processed/ct_cache
 
-.PHONY: help install lint format test check split synthetic-clinical train-clinical preprocess-ct preprocess-ct-folder patches train-ct train-nodules train-nodules-2d train-fusion train-fusion-nodules luna25-clinical explain explain-tabular explain-ct explain-nodules report api app docker demo demo-api demo-clean web-install web web-api-types web-check clean
+.PHONY: help install lint format test check split synthetic-clinical train-clinical preprocess-ct preprocess-ct-folder patches train-ct train-nodules train-nodules-2d train-fusion train-fusion-nodules luna25-clinical explain explain-tabular explain-ct explain-nodules report api app docker demo demo-api demo-clean web-install web web-api-types web-check web-e2e clean
 
 help:
 	@echo "make install  - install package + dev tools into the active Python"
@@ -35,7 +35,7 @@ help:
 	@echo "make report   - regenerate the report tables and figures in reports/ from saved runs"
 	@echo "make api      - serve the trained runs in configs/serving.yaml (FastAPI, reload)"
 	@echo "make app      - run the Streamlit app (a client of make api)"
-	@echo "make docker   - build and run the API and the app (docker compose)"
+	@echo "make docker   - build and run the API (:8000) and the dashboard (:3000) with docker compose"
 	@echo "make demo      - SYNTHETIC demo: made-up patients and scans, Stages 1-3 (data/demo/)"
 	@echo "make demo-api  - serve the demo runs (configs/serving_demo.yaml); then make app"
 	@echo "make demo-clean - remove the demo (data/demo/)"
@@ -43,6 +43,7 @@ help:
 	@echo "make web      - run the dashboard on http://localhost:3000 (client of make api)"
 	@echo "make web-api-types - regenerate web/lib/api/schema.ts from the running API"
 	@echo "make web-check - dashboard lint, format, typecheck, tests and build"
+	@echo "make web-e2e  - Playwright: assessment form to dashboard, on the synthetic demo (make demo first)"
 	@echo "make clean    - remove caches"
 
 install:
@@ -160,6 +161,10 @@ web-check:
 	npm --prefix web run typecheck
 	npm --prefix web test
 	npm --prefix web run build
+
+# Starts its own demo API (:8101, fresh database in data/demo/e2e) and dashboard (:3101).
+web-e2e:
+	npm --prefix web run e2e
 
 clean:
 	rm -rf .pytest_cache .ruff_cache

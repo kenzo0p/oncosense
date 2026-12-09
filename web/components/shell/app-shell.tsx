@@ -19,8 +19,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     <SidebarProvider open={choice ?? !compact} onOpenChange={setChoice}>
       <AppSidebar />
       <SidebarInset className="min-w-0">
-        <header className="sticky top-0 z-20 bg-background/90 backdrop-blur supports-[backdrop-filter]:bg-background/75">
-          <div className="flex h-12 items-center gap-2 border-b px-3 md:px-4">
+        <header className="sticky top-0 z-20 bg-background/90 backdrop-blur supports-[backdrop-filter]:bg-background/75 print:static">
+          <div className="flex h-12 items-center gap-2 border-b px-3 md:px-4 print:hidden">
             <SidebarTrigger aria-label="Toggle navigation" />
             <Separator orientation="vertical" className="mr-1 h-4!" />
             <span className="text-sm font-medium">Lung cancer risk</span>
@@ -32,7 +32,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           <DisclaimerBanner />
         </header>
         <ServingNotice />
-        <div className="mx-auto w-full max-w-7xl flex-1 p-4 md:p-6">{children}</div>
+        <div className="mx-auto w-full max-w-7xl flex-1 p-4 md:p-6 print:max-w-none print:px-0">
+          {children}
+        </div>
       </SidebarInset>
     </SidebarProvider>
   )

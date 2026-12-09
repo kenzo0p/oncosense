@@ -1,7 +1,15 @@
 "use client"
 
 import { useQuery } from "@tanstack/react-query"
-import { ClipboardPlus, FileQuestion, FileWarning, Info, ScanLine, UserRound } from "lucide-react"
+import {
+  ClipboardPlus,
+  FileQuestion,
+  FileWarning,
+  Info,
+  Printer,
+  ScanLine,
+  UserRound,
+} from "lucide-react"
 import Link from "next/link"
 
 import { ShapChart } from "@/components/charts"
@@ -151,7 +159,7 @@ function InputsCard({ result }: { result: ClinicalAssessmentResponse }) {
               <dt className="text-muted-foreground">CT analysis</dt>
               <dd className="text-right">
                 {ctJob ? (
-                  <Link href={`/ct?job=${ctJob}`} className="underline underline-offset-4">
+                  <Link href={`/ct/${ctJob}`} className="underline underline-offset-4">
                     {ctJob.slice(0, 8)}…
                   </Link>
                 ) : (
@@ -228,6 +236,9 @@ export function AssessmentResultView({ id }: { id: number }) {
         }
         actions={
           <>
+            <Button variant="outline" onClick={() => window.print()}>
+              <Printer aria-hidden /> Print or save as PDF
+            </Button>
             <Button asChild variant="outline">
               <Link href={`/patients/${a.patient_id}`}>
                 <UserRound aria-hidden /> Patient record
